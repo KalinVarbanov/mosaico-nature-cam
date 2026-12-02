@@ -161,7 +161,9 @@ for i, (ink, paper) in enumerate(PALETTES):
            border_width=7)
 button("btn_invert", 46 + 7 * 38 + 4, 236, 80, 28, "sheet", radius=14, bg_color="#00000000",
        border_color="#FFFFFF66", border_width=1)
-visible_bind(container("invert_on", "btn_invert", x=0, y=0, w=80, h=28, radius=14, bg_color=WHITE), True)
+# Same "selected" look as the segment buttons, so the white label stays readable.
+visible_bind(container("invert_on", "btn_invert", x=0, y=0, w=80, h=28, radius=14, bg_color="#FFFFFF47",
+                       border_color=WHITE, border_width=2), True)
 label("Invert", 0, 0, 80, 28, "btn_invert", name="invert_text", size=12, align="center",
 )
 

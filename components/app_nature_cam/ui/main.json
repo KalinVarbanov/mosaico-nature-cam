@@ -3084,7 +3084,9 @@
       "w": 80,
       "h": 28,
       "radius": 14,
-      "bg_color": "#FFFFFF",
+      "bg_color": "#FFFFFF47",
+      "border_color": "#FFFFFF",
+      "border_width": 2,
       "bind": "invert_on",
       "bind_target": "visible",
       "hidden": true
