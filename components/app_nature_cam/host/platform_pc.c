@@ -80,6 +80,64 @@ static void load_stills(void)
     }
 }
 
+/* "filter,palette,invert[,v0..v4]" (engine indices) into look; returns true on
+ * success. Values left out keep their defaults. */
+static bool parse_look(const char *s, nc_look_t *look)
+{
+    long v[3 + NC_MAX_PARAMS];
+    int n = 0;
+    char *end;
+    while (n < 3 + NC_MAX_PARAMS) {
+        v[n] = strtol(s, &end, 10);
+        if (end == s) {
+            break;
+        }
+        ++n;
+        s = end;
+        if (*s != ',') {
+            break;
+        }
+        ++s;
+    }
+    if (n < 3 || v[0] < 0 || v[0] >= NC_FILTER_COUNT || v[1] < 0 || v[1] >= NC_PALETTE_COUNT) {
+        return false;
+    }
+    nc_look_default(look);
+    look->filter = (nc_filter_t)v[0];
+    look->palette = (uint8_t)v[1];
+    look->invert = v[2] != 0;
+    for (int p = 0; p + 3 < n; ++p) {
+        look->values[look->filter][p] = (int32_t)v[p + 3];
+    }
+    nc_look_sanitize(look);
+    return true;
+}
+
+/* NC_SIM_GALLERY="still:look;still:look" pre-fills the gallery with stills
+ * rendered through the engine at capture quality (look as in parse_look), so
+ * gallery, viewer and share screens show varied photos. */
+static void seed_gallery(void)
+{
+    const char *list = getenv("NC_SIM_GALLERY");
+    while (list && *list && backend.photo_count < MAX_PHOTOS) {
+        char *end;
+        const unsigned still = (unsigned)strtoul(list, &end, 10);
+        nc_look_t look;
+        uint16_t *px = NULL;
+        if (*end == ':' && still < backend.still_count && parse_look(end + 1, &look) &&
+                (px = malloc(PIXELS * sizeof(uint16_t))) != NULL &&
+                nc_engine_render(backend.engine, &look, backend.stills[still], px, NC_QUALITY_CAPTURE) == 0) {
+            backend.photos[backend.photo_count++] = (photo_t) {
+                .px = px, .serial = ++backend.next_serial, .filter = look.filter, .palette = look.palette };
+        } else {
+            fprintf(stderr, "nature_cam_backend: bad gallery entry near '%s'\n", list);
+            free(px);
+        }
+        list = strchr(list, ';');
+        list = list ? list + 1 : NULL;
+    }
+}
+
 /* Sky, sun, two hills, a lit sphere drifting sideways and swaying leaves. */
 static void draw_scene(float t)
 {
@@ -359,7 +417,12 @@ esp_gsp_err_t gsp_bridge_app_init(esp_gsp_handle_t ui)
         .share_start = hook_share_start, .share_stop = hook_share_stop, .share_poll = hook_share_poll,
         .look_changed = hook_look,
     };
-    esp_gsp_err_t err = app_nature_cam_create(ui, NULL, &hooks, &backend.controller);
+    seed_gallery();
+    /* NC_SIM_LOOK stands in for the look the device restores from NVS. */
+    nc_look_t initial;
+    const char *look_env = getenv("NC_SIM_LOOK");
+    const bool has_look = look_env && parse_look(look_env, &initial);
+    esp_gsp_err_t err = app_nature_cam_create(ui, has_look ? &initial : NULL, &hooks, &backend.controller);
     if (err != ESP_GSP_OK) {
         return err;
     }
