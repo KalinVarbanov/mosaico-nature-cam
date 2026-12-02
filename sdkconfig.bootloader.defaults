@@ -1,0 +1,6 @@
+# Applied after the shared Recovery defaults (see CMakeLists.txt).
+# Normal application updates never install this locally built bootloader (the
+# retained product bootloader stays), but IDF still requires it to fit between
+# 0x2000 and the partition table at 0x8000. With the pinned IDF revision it is
+# 0x6120 bytes at log level ERROR, so drop its log strings.
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
