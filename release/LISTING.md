@@ -1,4 +1,4 @@
-# IDEA Center listing: Nature Cam 1.0
+# IDEA Center listing: Nature Cam 1.0.1
 
 Copy each field into the "Software" publishing form on mosaico.ai.
 
@@ -21,29 +21,25 @@ https://github.com/KalinVarbanov/mosaico-nature-cam
 
 ## Images (first image is the cover)
 
-1. `images/cover.jpg` (1920×1080, cover)
-2. `images/1bit_cyanotype.png`
-3. `images/halftone_ink.png`
-4. `images/cells_moss.png`
-5. `images/topo_bands_sepia.png`
-6. `images/ascii_ink.png`
-7. `images/settings_1bit.png`
-8. `images/gallery.png`
-9. `images/viewer.png`
-10. `images/share.png`
-11. `images/web_gallery.png`
+Upload in this order (all 1920×1080):
 
-Also available: `1bit_ink.png`, `halftone_amber.png`, `cells_ink.png`,
-`topo_lines_riso.png`, `settings_halftone.png`, `settings_cells.png`,
-`settings_topo.png`, `settings_ascii.png`, `web_photo.png`, `icon_64.png`.
+1. `images/cover.jpg` (cover)
+2. `images/02_photo_to_art.png`
+3. `images/03_filters.png`
+4. `images/04_palettes.png`
+5. `images/05_controls.png`
+6. `images/06_gallery_share.png`
 
-The screenshots are rendered by the real UI in the PC simulator on procedural
-scenes; see `tools/store_shots/`.
+Also available: `images/icon_64.png` (64×64 icon).
+
+The filtered pictures are rendered by the real filter engine from the author's
+own photos, and the camera screens by the real UI in the PC simulator; see
+`tools/store_shots/`.
 
 ## Software Files
 
-`nature-cam-1.0.0.irisfw` (Vibe Mode 0.2 System Update bundle, 1,599,433 bytes,
-SHA-256 `681f9082013152100c0f0b92c597994189ec1eae2cf1336ed3d687e156c60461`)
+`nature-cam-1.0.1.irisfw` (Vibe Mode 0.2 System Update bundle, 1,599,440 bytes,
+SHA-256 `f2dad82e60f1f76a62553f6db3bb1128568dcbdcbe270e445c5019f0ec93490e`)
 
 ## Content (Markdown)
 

@@ -1,0 +1,27 @@
+{
+  "_comment": "Store image set. crops: [file in photos/, centre x, centre y, side] on the original photo. palette_strip: one look rendered in every palette. looks: newest gallery photo first; values are the filter parameters in engine order (see nc_common.c).",
+  "crops": {
+    "moth":   ["IMG20220719143209.jpg", 1950, 1300, 2600],
+    "shroom": ["IMG20230820151001.jpg", 1450, 2350, 2700],
+    "long":   ["IMG20230621164451.jpg", 1504, 2000, 3008],
+    "heart":  ["IMG20220817172822.jpg", 1800, 2100, 2300],
+    "katy":   ["IMG20250727094913.jpg", 2350, 1300, 2300],
+    "dove":   ["IMG20230823164313.jpg", 1750, 1400, 1500],
+    "bark":   ["IMG20220719115314.jpg", 1300, 1900, 2000]
+  },
+  "palette_strip": {"scene": "shroom", "filter": "1-BIT", "invert": 1, "values": [3, 2, 10, 0]},
+  "looks": [
+    {"scene": "moth",   "filter": "1-BIT",    "palette": "Cyanotype", "invert": 1, "values": [3, 2, 15, 0], "title": "Plume moth"},
+    {"scene": "shroom", "filter": "HALFTONE", "palette": "Amber",     "invert": 0, "values": [0, 6, 45, 20], "title": "Flowerpot parasol"},
+    {"scene": "long",   "filter": "CELLS",    "palette": "Ink",       "invert": 0, "values": [0, 8, 85, 10], "title": "Longhorn beetle"},
+    {"scene": "heart",  "filter": "TOPO",     "palette": "Sepia",     "invert": 0, "values": [2, 10, 8, 1, 10], "title": "Heart stone"},
+    {"scene": "katy",   "filter": "ASCII",    "palette": "Moss",      "invert": 0, "values": [3, 7, 35, 1], "title": "Bush cricket"},
+    {"scene": "shroom", "filter": "TOPO",     "palette": "Riso",      "invert": 0, "values": [2, 9, 8, 1, 10]},
+    {"scene": "long",   "filter": "1-BIT",    "palette": "Ink",       "invert": 0, "values": [3, 2, 20, 0]},
+    {"scene": "moth",   "filter": "TOPO",     "palette": "Cyanotype", "invert": 1, "values": [0, 10, 7, 1, 15]},
+    {"scene": "heart",  "filter": "HALFTONE", "palette": "Ink",       "invert": 0, "values": [0, 7, 45, 15]},
+    {"scene": "dove",   "filter": "1-BIT",    "palette": "Mono",      "invert": 0, "values": [3, 2, 15, 0]},
+    {"scene": "shroom", "filter": "ASCII",    "palette": "Moss",      "invert": 0, "values": [3, 7, 30, 1]},
+    {"scene": "katy",   "filter": "1-BIT",    "palette": "Moss",      "invert": 0, "values": [2, 2, 20, 0]}
+  ]
+}

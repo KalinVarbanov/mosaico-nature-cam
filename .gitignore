@@ -51,3 +51,6 @@ Thumbs.db
 
 # Released firmware bundles are versioned
 !release/*.irisfw
+
+# Private source photos for store images (may carry GPS EXIF)
+tools/store_shots/photos/

@@ -8,13 +8,9 @@ downloaded to a phone or computer over Wi-Fi.
 
 ![Cover](release/images/cover.jpg)
 
-| 1-BIT | HALFTONE | CELLS |
-| --- | --- | --- |
-| ![](release/images/1bit_cyanotype.png) | ![](release/images/halftone_ink.png) | ![](release/images/cells_moss.png) |
-| **TOPO** | **ASCII** | **Settings** |
-| ![](release/images/topo_bands_sepia.png) | ![](release/images/ascii_ink.png) | ![](release/images/settings_1bit.png) |
-| **Gallery** | **Viewer** | **Share** |
-| ![](release/images/gallery.png) | ![](release/images/viewer.png) | ![](release/images/share.png) |
+![Photo in, art out](release/images/02_photo_to_art.png)
+![Five filters](release/images/03_filters.png)
+![Seven palettes](release/images/04_palettes.png)
 
 ## Filters
 
@@ -41,6 +37,8 @@ offered by the camera; re-enable them in `ACTIVE[]` in
 
 ## Using it
 
+![Settings](release/images/05_controls.png)
+
 | Input | Action |
 | --- | --- |
 | Swipe left/right on the preview, or ‹ › | Change filter |
@@ -65,9 +63,7 @@ The device cannot open a browser on another device by itself, so the QR code is
 the quickest way in. The Wi-Fi password is read from Vibe Mode, kept in RAM only,
 never logged and never shown.
 
-| Web gallery | Photo |
-| --- | --- |
-| ![](release/images/web_gallery.png) | ![](release/images/web_photo.png) |
+![Gallery and Wi-Fi sharing](release/images/06_gallery_share.png)
 
 ## Storage
 
@@ -77,11 +73,11 @@ Vibe Mode NAND volume is never touched.
 
 ## Install a release
 
-Download `release/nature-cam-1.0.0.irisfw` and install it from an
+Download `release/nature-cam-1.0.1.irisfw` and install it from an
 [esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace:
 
 ```sh
-python mosaico.py iris system-update --bundle path/to/nature-cam-1.0.0.irisfw
+python mosaico.py iris system-update --bundle path/to/nature-cam-1.0.1.irisfw
 ```
 
 Use `system-update` (not `app-update`) for the first install: the partition
@@ -121,7 +117,7 @@ and sharing.
 | `components/app_config/` | Read-only access to Vibe Mode shared settings (Wi-Fi) |
 | `components/app_display/` | BSP display and touch policy |
 | `components/mosaico_module_camera/` | Temporary local copy of the BSP camera module (see `LOCAL_COPY.md`) |
-| `tools/store_shots/` | Store screenshots, cover and icon from the simulator |
+| `tools/store_shots/` | Store images: filter renders, simulator screens, cover and icon |
 | `release/` | Released firmware bundle and images |
 
 ## License
