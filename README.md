@@ -73,12 +73,19 @@ Vibe Mode NAND volume is never touched.
 
 ## Install a release
 
-Download `release/nature-cam-1.0.1.irisfw` and install it from an
-[esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace:
+Clone this repository into the `projects/` folder of an
+[esp-mosaico-vibe](https://github.com/esp-mosaico/esp-mosaico-vibe) workspace
+(see "Build from source" below) and run the install **from the project folder**,
+with the board connected:
 
 ```sh
-python mosaico.py iris system-update --bundle path/to/nature-cam-1.0.1.irisfw
+cd projects/nature_cam
+python ../../mosaico.py iris system-update --bundle release/nature-cam-1.0.1.irisfw
 ```
+
+With `--bundle`, `mosaico.py` takes the project from the current folder and does
+not accept `--project`, so the same command fails from the workspace root when
+the workspace holds more than one project.
 
 Use `system-update` (not `app-update`) for the first install: the partition
 table adds the `photos` partition.
