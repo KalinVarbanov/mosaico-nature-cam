@@ -3,6 +3,7 @@
  * camera_photo_app example (center crop 640 -> 480, rotate 270, mirror Y). */
 #include "app_camera.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -37,6 +38,7 @@
 #define TASK_CORE               1
 #define CAMERA_RETRY_MS         500
 #define GET_FRAME_FAILURES      3
+#define CAMERA_RESTARTS         2           /* stream restarts before a full reopen */
 #define CAPTURE_HOLD_MS         450         /* keep the captured frame on screen */
 #define STATS_PERIOD_US         5000000
 #define NVS_NAMESPACE           "nature_cam"
@@ -68,6 +70,8 @@ static struct {
     nc_look_t look;             /* pipeline-task copy */
     stored_look_t stored;       /* NVS staging (UI task) */
     TaskHandle_t task;
+    app_nc_camera_state_t state;        /* last state reported to the UI */
+    bool low_memory;                    /* init could not allocate the pipeline */
     uint32_t stat_frames;
     int64_t stat_render_us;
     int64_t stat_grab_us;       /* waiting for a camera frame + PPA */
@@ -88,17 +92,63 @@ static void *dma_frame_alloc(void)
 
 /* ------------------------------------------------------------------ camera */
 
-static esp_err_t camera_open_mode(uint32_t width, uint32_t height)
+/* Sensor modes, preferred first. esp_video accepts only the format the sensor
+ * driver was started with (another mode needs its private register table via
+ * VIDIOC_S_SENSOR_FMT), so the list holds the one SC101IOT/OV3640 mode. */
+static const struct {
+    uint16_t width;
+    uint16_t height;
+} CAMERA_MODES[] = { { 1280, 720 } };
+#define CAMERA_MODE_COUNT       (sizeof(CAMERA_MODES) / sizeof(CAMERA_MODES[0]))
+/* esp_video holds two capture buffers plus the DVP driver's backup frame. */
+#define CAMERA_FRAME_SETS       3
+#define CAMERA_PSRAM_MARGIN     (512 * 1024)
+/* Free-size queries use SPIRAM alone: on the ESP32-S31 heap regions do not
+ * report MALLOC_CAP_DMA for PSRAM (the query returns 0) although DMA-capable
+ * PSRAM allocations succeed. */
+#define CAMERA_CAPS             MALLOC_CAP_SPIRAM
+
+static void set_state(app_nc_camera_state_t state)
+{
+    if (state != s_cam.state) {
+        s_cam.state = state;
+        if (s_cam.controller) {
+            app_nature_cam_set_camera_state(s_cam.controller, state);
+        }
+    }
+}
+
+static void log_memory(const char *what, esp_err_t err)
+{
+    ESP_LOGW(TAG, "%s: %s (PSRAM free %u KB, largest block %u KB)", what, esp_err_to_name(err),
+             (unsigned)(heap_caps_get_free_size(CAMERA_CAPS) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(CAMERA_CAPS) / 1024));
+}
+
+/* Enough DMA-capable PSRAM for this mode's frames, checked before the camera
+ * stack tries (and fails half way through) to allocate them. */
+static bool mode_fits(size_t mode)
+{
+    const size_t frame = (size_t)CAMERA_MODES[mode].width * CAMERA_MODES[mode].height * 2U;
+    return heap_caps_get_largest_free_block(CAMERA_CAPS) >= frame &&
+           heap_caps_get_free_size(CAMERA_CAPS) >= CAMERA_FRAME_SETS * frame + CAMERA_PSRAM_MARGIN;
+}
+
+static esp_err_t camera_open_mode(size_t mode)
 {
     mosaico_camera_config_t config = MOSAICO_CAMERA_DEFAULT_CONFIG();
-    config.width = width;
-    config.height = height;
+    config.width = CAMERA_MODES[mode].width;
+    config.height = CAMERA_MODES[mode].height;
     esp_err_t err = mosaico_camera_new(&config, &s_cam.camera);
     if (err == ESP_OK) {
         err = mosaico_camera_open(s_cam.camera);
     }
     if (err == ESP_OK) {
+        errno = 0;
         err = mosaico_camera_start_stream(s_cam.camera);
+        if (err != ESP_OK && errno == ENOMEM) {
+            err = ESP_ERR_NO_MEM;   /* VIDIOC_STREAMON reports ENOMEM as ESP_FAIL */
+        }
     }
     if (err != ESP_OK && s_cam.camera) {
         if (mosaico_camera_del(s_cam.camera) == ESP_OK) {
@@ -108,9 +158,47 @@ static esp_err_t camera_open_mode(uint32_t width, uint32_t height)
     return err;
 }
 
+/* One attempt over the modes; sets the state the UI shows. */
 static esp_err_t camera_open(void)
 {
-    return camera_open_mode(0, 0);  /* sensor default resolution */
+    esp_err_t err = ESP_ERR_NO_MEM;
+    for (size_t mode = 0; mode < CAMERA_MODE_COUNT; ++mode) {
+        if (!mode_fits(mode)) {
+            continue;
+        }
+        err = camera_open_mode(mode);
+        if (err == ESP_OK) {
+            set_state(APP_NC_CAMERA_READY);
+            return ESP_OK;
+        }
+        if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND) {
+            break;                  /* no camera module answered: other modes cannot help */
+        }
+        if (err != ESP_ERR_NO_MEM && mode_fits(mode)) {
+            break;                  /* a real camera fault, not memory */
+        }
+        err = ESP_ERR_NO_MEM;
+    }
+    const app_nc_camera_state_t state = err == ESP_ERR_NO_MEM ? APP_NC_CAMERA_LOW_MEMORY
+                                        : ((err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND)
+                                           ? APP_NC_CAMERA_NO_MODULE : APP_NC_CAMERA_FAILED);
+    if (state != s_cam.state) {
+        log_memory(state == APP_NC_CAMERA_NO_MODULE ? "no camera module in the LEFT slot" : "camera start failed", err);
+    }
+    set_state(state);
+    return err;
+}
+
+static esp_err_t camera_close(void)
+{
+    if (!s_cam.camera) {
+        return ESP_OK;
+    }
+    const esp_err_t err = mosaico_camera_del(s_cam.camera);
+    if (err == ESP_OK) {
+        s_cam.camera = NULL;
+    }
+    return err;
 }
 
 static esp_err_t convert_frame(const mosaico_camera_frame_t *frame, uint16_t *out, uint32_t side)
@@ -253,15 +341,26 @@ static void log_stats(int64_t now)
     s_cam.stat_since_us = now;
 }
 
-/* Wait for a working camera; captures requested meanwhile fail at once so
- * the UI never waits on a camera that is not streaming. */
+/* Wait for a working camera (a module plugged in later is picked up);
+ * captures requested meanwhile fail at once so the UI never waits on a
+ * camera that is not streaming. */
 static void wait_for_camera(void)
 {
-    while (!s_cam.camera) {
+    while (true) {
         if (camera_open() == ESP_OK) {
             return;
         }
-        ESP_LOGW(TAG, "camera in the LEFT slot not ready, retrying");
+        if (s_cam.camera) {
+            /* Cleanup failed: the context cannot be reopened safely. */
+            ESP_LOGE(TAG, "camera cleanup incomplete; not retrying");
+            set_state(APP_NC_CAMERA_FAILED);
+            while (true) {
+                if (atomic_exchange(&s_cam.capture_request, false)) {
+                    app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+        }
         for (int t = 0; t < CAMERA_RETRY_MS / 20; ++t) {
             if (atomic_exchange(&s_cam.capture_request, false)) {
                 app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
@@ -299,6 +398,15 @@ static void boot_benchmark(void)
 }
 #endif
 
+static void log_camera_info(void)
+{
+    mosaico_camera_info_t info = { 0 };
+    if (s_cam.camera && mosaico_camera_get_info(s_cam.camera, &info) == ESP_OK) {
+        ESP_LOGI(TAG, "camera %" PRIu32 "x%" PRIu32 " fmt 0x%08" PRIx32 " %" PRIu32 " fps", info.width,
+                 info.height, info.pixel_format, info.frame_rate);
+    }
+}
+
 static void pipeline_task(void *arg)
 {
     (void)arg;
@@ -306,12 +414,8 @@ static void pipeline_task(void *arg)
 #if NC_BOOT_BENCHMARK
     boot_benchmark();
 #endif
-    mosaico_camera_info_t info = { 0 };
-    if (mosaico_camera_get_info(s_cam.camera, &info) == ESP_OK) {
-        ESP_LOGI(TAG, "camera %" PRIu32 "x%" PRIu32 " fmt 0x%08" PRIx32 " %" PRIu32 " fps", info.width,
-                 info.height, info.pixel_format, info.frame_rate);
-    }
-    int failures = 0;
+    log_camera_info();
+    int failures = 0, restarts = 0;
     while (true) {
         if (atomic_exchange(&s_cam.capture_request, false)) {
             do_capture();
@@ -331,15 +435,31 @@ static void pipeline_task(void *arg)
         const int64_t g0 = esp_timer_get_time();
         if (grab_source(true) != ESP_OK) {
             if (++failures >= GET_FRAME_FAILURES) {
-                ESP_LOGW(TAG, "restarting camera stream");
-                if (mosaico_camera_restart(s_cam.camera) != ESP_OK) {
-                    vTaskDelay(pdMS_TO_TICKS(CAMERA_RETRY_MS));
-                }
                 failures = 0;
+                if (++restarts <= CAMERA_RESTARTS) {
+                    ESP_LOGW(TAG, "restarting camera stream");
+                    if (mosaico_camera_restart(s_cam.camera) == ESP_OK) {
+                        continue;
+                    }
+                }
+                /* Stream restarts did not help (module removed, memory gone):
+                 * reopen from scratch, which also reports the state on screen. */
+                ESP_LOGW(TAG, "reopening camera");
+                restarts = 0;
+                if (camera_close() != ESP_OK) {
+                    ESP_LOGE(TAG, "camera close failed");
+                    set_state(APP_NC_CAMERA_FAILED);
+                    vTaskDelay(pdMS_TO_TICKS(CAMERA_RETRY_MS));
+                    continue;
+                }
+                set_state(APP_NC_CAMERA_STARTING);
+                wait_for_camera();
+                log_camera_info();
             }
             continue;
         }
         failures = 0;
+        restarts = 0;
         app_nature_cam_get_look(s_cam.controller, &s_cam.look);
         const int64_t t0 = esp_timer_get_time();
         s_cam.stat_grab_us += t0 - g0;
@@ -361,6 +481,11 @@ static void pipeline_task(void *arg)
 static void hook_capture(void *ctx)
 {
     (void)ctx;
+    if (!s_cam.task) {
+        /* No pipeline (not enough memory at start): answer at once. */
+        app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
+        return;
+    }
     atomic_store(&s_cam.capture_request, true);
 }
 
@@ -487,23 +612,19 @@ void app_camera_load_look(nc_look_t *out_look)
 
 /* ------------------------------------------------------------------ init */
 
+static void free_pipeline_buffers(void)
+{
+    heap_caps_free(s_cam.source);
+    heap_caps_free(s_cam.preview_src);
+    heap_caps_free(s_cam.frames[0]);
+    heap_caps_free(s_cam.frames[1]);
+    heap_caps_free(s_cam.still);
+    s_cam.source = s_cam.preview_src = s_cam.frames[0] = s_cam.frames[1] = s_cam.still = NULL;
+}
+
 esp_err_t app_camera_init(app_nature_cam_hooks_t *out_hooks)
 {
     ESP_RETURN_ON_FALSE(out_hooks, ESP_ERR_INVALID_ARG, TAG, "hooks");
-    s_cam.source = dma_frame_alloc();
-    s_cam.preview_src = heap_caps_aligned_calloc(BUF_ALIGN, 1, PREVIEW_SRC_BYTES,
-                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    s_cam.frames[0] = dma_frame_alloc();
-    s_cam.frames[1] = dma_frame_alloc();
-    s_cam.still = dma_frame_alloc();
-    ESP_RETURN_ON_FALSE(s_cam.source && s_cam.preview_src && s_cam.frames[0] && s_cam.frames[1] && s_cam.still,
-                        ESP_ERR_NO_MEM, TAG, "frame buffers");
-    ESP_RETURN_ON_FALSE(nc_engine_create(psram_alloc, heap_caps_free, &s_cam.engine) == 0, ESP_ERR_NO_MEM,
-                        TAG, "filter engine");
-    nc_engine_set_clock(s_cam.engine, esp_timer_get_time);
-    const ppa_client_config_t ppa_cfg = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
-    ESP_RETURN_ON_ERROR(ppa_register_client(&ppa_cfg, &s_cam.ppa), TAG, "PPA client");
-    atomic_store(&s_cam.preview_enabled, true);
     *out_hooks = (app_nature_cam_hooks_t) {
         .capture = hook_capture,
         .preview_enable = hook_preview,
@@ -520,6 +641,25 @@ esp_err_t app_camera_init(app_nature_cam_hooks_t *out_hooks)
         .look_changed = hook_look,
         .ctx = NULL,
     };
+    s_cam.state = APP_NC_CAMERA_STARTING;
+    atomic_store(&s_cam.preview_enabled, true);
+    s_cam.source = dma_frame_alloc();
+    s_cam.preview_src = heap_caps_aligned_calloc(BUF_ALIGN, 1, PREVIEW_SRC_BYTES,
+                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    s_cam.frames[0] = dma_frame_alloc();
+    s_cam.frames[1] = dma_frame_alloc();
+    s_cam.still = dma_frame_alloc();
+    if (!(s_cam.source && s_cam.preview_src && s_cam.frames[0] && s_cam.frames[1] && s_cam.still) ||
+            nc_engine_create(psram_alloc, heap_caps_free, &s_cam.engine) != 0) {
+        /* The gallery still works; app_camera_start() shows "not enough memory". */
+        log_memory("camera pipeline buffers", ESP_ERR_NO_MEM);
+        free_pipeline_buffers();
+        s_cam.low_memory = true;
+        return ESP_ERR_NO_MEM;
+    }
+    nc_engine_set_clock(s_cam.engine, esp_timer_get_time);
+    const ppa_client_config_t ppa_cfg = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+    ESP_RETURN_ON_ERROR(ppa_register_client(&ppa_cfg, &s_cam.ppa), TAG, "PPA client");
     return ESP_OK;
 }
 
@@ -541,6 +681,11 @@ esp_err_t app_camera_start(app_nature_cam_handle_t controller)
             iot_button_register_cb(buttons[BSP_BUTTON_AI], BUTTON_SINGLE_CLICK, NULL, on_ai_click,
                                    NULL) != ESP_OK) {
         ESP_LOGW(TAG, "AI button shutter unavailable");
+    }
+    app_nature_cam_set_camera_state(controller, s_cam.state);
+    if (s_cam.low_memory) {
+        set_state(APP_NC_CAMERA_LOW_MEMORY);
+        return ESP_OK;              /* gallery and sharing keep working */
     }
     const BaseType_t ok = xTaskCreatePinnedToCore(pipeline_task, "nc_pipeline", TASK_STACK, NULL,
                           TASK_PRIORITY, &s_cam.task, TASK_CORE);

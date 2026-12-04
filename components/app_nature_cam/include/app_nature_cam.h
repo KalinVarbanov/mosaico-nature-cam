@@ -22,6 +22,15 @@ typedef enum {
     APP_NC_CAPTURE_NO_CAMERA,
 } app_nc_capture_result_t;
 
+/** What the live view can show; anything but READY puts a message on screen. */
+typedef enum {
+    APP_NC_CAMERA_STARTING = 0,         /* message only if it takes over a second */
+    APP_NC_CAMERA_READY,
+    APP_NC_CAMERA_NO_MODULE,            /* no camera in the LEFT slot (still looking) */
+    APP_NC_CAMERA_LOW_MEMORY,           /* not enough PSRAM for any camera mode */
+    APP_NC_CAMERA_FAILED,               /* module found but it does not stream */
+} app_nc_camera_state_t;
+
 #define APP_NC_THUMB            136     /* gallery thumbnail side, RGB565 */
 #define APP_NC_NAME_MAX         64      /* UTF-8 photo name incl. NUL */
 #define APP_NC_QR_MAX           57      /* largest QR side the share screen draws */
@@ -93,6 +102,9 @@ esp_gsp_err_t app_nature_cam_present(app_nature_cam_handle_t handle, const uint1
 /** Report a finished capture. Any task; applied on the next UI tick. */
 void app_nature_cam_capture_done(app_nature_cam_handle_t handle, app_nc_capture_result_t result,
                                  uint32_t photo_count);
+
+/** Report the camera state. Any task; applied on the next UI tick. */
+void app_nature_cam_set_camera_state(app_nature_cam_handle_t handle, app_nc_camera_state_t state);
 
 /** Request a capture as if the shutter was tapped (e.g. physical button). Any task. */
 void app_nature_cam_request_capture(app_nature_cam_handle_t handle);

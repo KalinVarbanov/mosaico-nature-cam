@@ -24,6 +24,8 @@
 #define CAMERA_SWIPE_BOTTOM     384     /* above the bottom bar */
 #define SHEET_TOP               196
 #define VALUE_LEN               24
+#define CAMERA_WAIT_TICKS       20      /* "Starting camera..." only after ~1 s */
+#define STATUS_BG               0x0841  /* near-black behind the camera message */
 
 /* ------------------------------------------------------------------ binds */
 
@@ -255,6 +257,68 @@ void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode)
     }
     if (mode == MODE_CAMERA) {
         nc_tile_refresh(s);
+        s->status_bg = s->status_shown > 0;   /* cover the frame the last screen left */
+    }
+}
+
+/* ------------------------------------------------------------------ camera status */
+
+static const struct {
+    const char *title, *line1, *line2;
+} CAMERA_TEXT[] = {
+    [APP_NC_CAMERA_STARTING] = { "Starting camera...", "", "" },
+    [APP_NC_CAMERA_READY] = { "", "", "" },
+    [APP_NC_CAMERA_NO_MODULE] = { "No camera module", "Plug the camera into the LEFT slot.",
+                                  "It starts by itself. Gallery still works." },
+    [APP_NC_CAMERA_LOW_MEMORY] = { "Not enough memory", "The camera could not get the memory",
+                                   "it needs. Please restart the device." },
+    [APP_NC_CAMERA_FAILED] = { "Camera not responding", "Re-seat the camera in the LEFT slot",
+                               "and restart the device." },
+};
+
+static app_nc_camera_state_t camera_state(const struct app_nature_cam *s)
+{
+    const int v = atomic_load(&s->camera_state);
+    return v >= APP_NC_CAMERA_STARTING && v <= APP_NC_CAMERA_FAILED ? (app_nc_camera_state_t)v
+           : APP_NC_CAMERA_FAILED;
+}
+
+/* Show or hide the message over the live view. Without a camera nothing
+ * replaces the last gallery or share frame, so a dark frame is pushed. */
+static void camera_status_tick(struct app_nature_cam *s)
+{
+    const app_nc_camera_state_t state = camera_state(s);
+    if (state != s->status_state) {
+        s->status_state = state;
+        s->status_wait = 0;
+        s->status_shown = -1;
+    }
+    if (state == APP_NC_CAMERA_STARTING && s->status_wait < CAMERA_WAIT_TICKS) {
+        ++s->status_wait;
+    }
+    const bool show = state != APP_NC_CAMERA_READY &&
+                      (state != APP_NC_CAMERA_STARTING || s->status_wait >= CAMERA_WAIT_TICKS);
+    if (show && s->status_shown != (int)state + 1) {
+        nc_remember(s, gsp_camera_cam_status_title_set_text(s->ui, CAMERA_TEXT[state].title));
+        nc_remember(s, gsp_camera_cam_status_line1_set_text(s->ui, CAMERA_TEXT[state].line1));
+        nc_remember(s, gsp_camera_cam_status_line2_set_text(s->ui, CAMERA_TEXT[state].line2));
+        nc_remember(s, gsp_camera_cam_status_set_visible(s->ui, true));
+        s->status_shown = (int)state + 1;
+        s->status_bg = true;
+    } else if (!show && s->status_shown != 0) {
+        nc_remember(s, gsp_camera_cam_status_set_visible(s->ui, false));
+        s->status_shown = 0;
+        s->status_bg = false;
+    }
+    if (s->status_bg && s->mode == MODE_CAMERA && state != APP_NC_CAMERA_READY) {
+        int slot;
+        uint16_t *frame = nc_preview_acquire(s, &slot);
+        if (frame) {
+            for (int i = 0; i < NC_FRAME * NC_FRAME; ++i) {
+                frame[i] = STATUS_BG;
+            }
+            s->status_bg = !nc_preview_push(s, slot);
+        }
     }
 }
 
@@ -263,6 +327,10 @@ void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode)
 static void start_capture(struct app_nature_cam *s)
 {
     if (s->capturing || (s->mode != MODE_CAMERA && s->mode != MODE_SHEET)) {
+        return;
+    }
+    if (camera_state(s) != APP_NC_CAMERA_READY) {
+        nc_toast(s, camera_state(s) == APP_NC_CAMERA_STARTING ? "Camera starting..." : "No camera");
         return;
     }
     if (s->mode == MODE_SHEET) {
@@ -476,6 +544,7 @@ static void tick(esp_gsp_handle_t ui, void *ctx)
     default:
         break;
     }
+    camera_status_tick(s);
     if (s->save_ticks && --s->save_ticks == 0) {
         nc_look_t copy;
         memcpy(&copy, &s->look, sizeof(copy));  /* UI task is the only writer */
@@ -507,6 +576,13 @@ void app_nature_cam_capture_done(app_nature_cam_handle_t s, app_nc_capture_resul
     atomic_store(&s->capture_result, (int)result);
     atomic_store(&s->capture_count, photo_count);
     atomic_store(&s->capture_done, true);
+}
+
+void app_nature_cam_set_camera_state(app_nature_cam_handle_t s, app_nc_camera_state_t state)
+{
+    if (s) {
+        atomic_store(&s->camera_state, (int)state);
+    }
 }
 
 void app_nature_cam_request_capture(app_nature_cam_handle_t s)
@@ -544,6 +620,8 @@ esp_gsp_err_t app_nature_cam_create(esp_gsp_handle_t ui, const nc_look_t *initia
     s->ui = ui;
     s->hooks = *hooks;
     s->tile_count = -1;
+    atomic_store(&s->camera_state, APP_NC_CAMERA_STARTING);
+    s->status_state = APP_NC_CAMERA_STARTING;
     if (nc_gallery_init(s) != ESP_GSP_OK || nc_share_init(s) != ESP_GSP_OK) {
         free_state(s);
         return ESP_GSP_ERR_NO_MEM;

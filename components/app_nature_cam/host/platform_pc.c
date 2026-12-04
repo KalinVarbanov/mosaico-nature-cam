@@ -36,6 +36,7 @@ static struct {
     unsigned photo_count;
     unsigned next_serial;
     bool preview_on;
+    bool camera_ready;          /* false: NC_SIM_CAMERA simulates a missing camera */
     bool capture_pending;
     float time_s;
     unsigned frames_shown;
@@ -218,7 +219,7 @@ static void frame_tick(esp_gsp_handle_t ui, void *ctx)
         do_capture();
         return;
     }
-    if (!backend.preview_on) {
+    if (!backend.preview_on || !backend.camera_ready) {
         return;
     }
     draw_scene(backend.time_s);
@@ -426,6 +427,17 @@ esp_gsp_err_t gsp_bridge_app_init(esp_gsp_handle_t ui)
     if (err != ESP_GSP_OK) {
         return err;
     }
+    /* NC_SIM_CAMERA=starting|none|memory|failed shows the camera messages. */
+    const char *cam_env = getenv("NC_SIM_CAMERA");
+    app_nc_camera_state_t cam_state = APP_NC_CAMERA_READY;
+    if (cam_env) {
+        cam_state = !strcmp(cam_env, "starting") ? APP_NC_CAMERA_STARTING
+                    : !strcmp(cam_env, "none") ? APP_NC_CAMERA_NO_MODULE
+                    : !strcmp(cam_env, "memory") ? APP_NC_CAMERA_LOW_MEMORY
+                    : !strcmp(cam_env, "failed") ? APP_NC_CAMERA_FAILED : APP_NC_CAMERA_READY;
+    }
+    backend.camera_ready = cam_state == APP_NC_CAMERA_READY;
+    app_nature_cam_set_camera_state(backend.controller, cam_state);
     backend.timer = esp_gsp_timer_create(ui, FRAME_PERIOD_MS, frame_tick, NULL);
     if (!backend.timer) {
         (void)app_nature_cam_destroy(&backend.controller);

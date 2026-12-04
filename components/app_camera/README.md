@@ -4,7 +4,24 @@ Device adapter for Nature Cam. It owns the camera pipeline and implements the
 platform hooks used by `app_nature_cam`.
 
 - Opens the OV3640 / SC101IOT subboard in the **left** slot through
-  `mosaico_module_camera`, retrying until a module is present.
+  `mosaico_module_camera`, retrying every 0.5 s (plus the 1.5 s discovery
+  timeout) until a module is present, so a camera plugged in later starts by
+  itself. Each change is reported with `app_nature_cam_set_camera_state()`:
+  no module (claim timed out), not enough memory, or a module that does not
+  stream.
+- The sensor runs at 1280x720. The stack needs three frames of DMA-capable
+  PSRAM (two capture buffers and the DVP backup frame), 5.5 MB in all. The
+  camera is opened only when the free PSRAM and its largest block allow it;
+  otherwise, or on `ENOMEM` at stream start, the state is "not enough memory".
+  Failures log the free PSRAM and largest block. (Free-size queries use
+  `MALLOC_CAP_SPIRAM` alone: on the ESP32-S31 a query with `MALLOC_CAP_DMA`
+  returns 0 for PSRAM.) A smaller fallback mode is not possible through
+  esp_video: it accepts only the format the sensor driver started with.
+- If the pipeline buffers themselves cannot be allocated, `app_camera_init()`
+  still fills the hooks and returns `ESP_ERR_NO_MEM`; the UI starts, shows "Not
+  enough memory", and the gallery and sharing keep working.
+- When frames stop arriving the stream is restarted twice, then the camera is
+  closed and reopened from scratch (this also covers a removed module).
 - Converts each UYVY frame with the PPA: centre crop 640x640, rotate 270°,
   mirror Y, scale to 480x480 RGB565 (same geometry as the BSP
   `camera_photo_app` example).

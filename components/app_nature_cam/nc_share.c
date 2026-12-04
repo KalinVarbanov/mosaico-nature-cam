@@ -28,21 +28,16 @@ void nc_share_free(struct app_nature_cam *s)
     s->share = s->share_now = NULL;
 }
 
-static void frame_release(void *ctx)
-{
-    struct app_nature_cam *s = ctx;
-    atomic_store(&s->viewer_frame_busy, false);
-}
-
-/* Compose the share screen background into the preview frame: the screen
+/* Compose the share screen background into a preview frame: the screen
  * colour, plus the code (whole-pixel scale, white quiet zone) when ready.
- * Returns false while the previous preview frame is in flight (tick retries). */
+ * Returns false while both preview frames are in flight (tick retries). */
 static bool draw_qr(struct app_nature_cam *s, const app_nc_share_status_t *st)
 {
-    if (atomic_load(&s->viewer_frame_busy)) {
+    int slot;
+    uint16_t *f = nc_preview_acquire(s, &slot);
+    if (!f) {
         return false;
     }
-    uint16_t *f = s->viewer_frame;
     for (int i = 0; i < NC_FRAME * NC_FRAME; ++i) {
         f[i] = QR_SCREEN_BG;
     }
@@ -64,15 +59,7 @@ static bool draw_qr(struct app_nature_cam *s, const app_nc_share_status_t *st)
             }
         }
     }
-    atomic_store(&s->viewer_frame_busy, true);
-    const esp_gsp_err_t err = esp_gsp_canvas_push(s->ui, GSP_CAMERA_BIND_PREVIEW, f, NC_FRAME * sizeof(uint16_t),
-                                                  frame_release, s);
-    if (err != ESP_GSP_OK) {
-        atomic_store(&s->viewer_frame_busy, false);
-        nc_remember(s, err);
-        return false;
-    }
-    return true;
+    return nc_preview_push(s, slot);
 }
 
 static void show_state(struct app_nature_cam *s, const app_nc_share_status_t *st)

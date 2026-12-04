@@ -44,10 +44,46 @@ esp_gsp_err_t nc_gallery_init(struct app_nature_cam *s)
             return ESP_GSP_ERR_NO_MEM;
         }
     }
-    s->viewer_frame = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
+    for (int i = 0; i < 2; ++i) {
+        s->preview_frames[i] = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
+        atomic_store(&s->preview_busy[i], false);
+        if (!s->preview_frames[i]) {
+            return ESP_GSP_ERR_NO_MEM;
+        }
+    }
     s->viewer_photo = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
     s->tile = malloc(NC_TILE * NC_TILE * sizeof(uint16_t));
-    return s->viewer_frame && s->viewer_photo && s->tile ? ESP_GSP_OK : ESP_GSP_ERR_NO_MEM;
+    return s->viewer_photo && s->tile ? ESP_GSP_OK : ESP_GSP_ERR_NO_MEM;
+}
+
+static void preview_release(void *ctx)
+{
+    atomic_store((atomic_bool *)ctx, false);
+}
+
+uint16_t *nc_preview_acquire(struct app_nature_cam *s, int *out_slot)
+{
+    for (int i = 0; i < 2; ++i) {
+        if (!atomic_load(&s->preview_busy[i])) {
+            *out_slot = i;
+            return s->preview_frames[i];
+        }
+    }
+    return NULL;
+}
+
+bool nc_preview_push(struct app_nature_cam *s, int slot)
+{
+    atomic_store(&s->preview_busy[slot], true);
+    const esp_gsp_err_t err = esp_gsp_canvas_push(s->ui, GSP_CAMERA_BIND_PREVIEW, s->preview_frames[slot],
+                                                  NC_FRAME * sizeof(uint16_t), preview_release,
+                                                  &s->preview_busy[slot]);
+    if (err != ESP_GSP_OK) {
+        atomic_store(&s->preview_busy[slot], false);
+        nc_remember(s, err);
+        return false;
+    }
+    return true;
 }
 
 void nc_gallery_free(struct app_nature_cam *s)
@@ -56,10 +92,12 @@ void nc_gallery_free(struct app_nature_cam *s)
         free(s->slots[i].px);
         s->slots[i].px = NULL;
     }
-    free(s->viewer_frame);
+    for (int i = 0; i < 2; ++i) {
+        free(s->preview_frames[i]);
+        s->preview_frames[i] = NULL;
+    }
     free(s->viewer_photo);
     free(s->tile);
-    s->viewer_frame = NULL;
     s->viewer_photo = NULL;
     s->tile = NULL;
 }
@@ -317,17 +355,13 @@ void nc_grid_pointer(struct app_nature_cam *s, int32_t x, int32_t y, bool presse
 
 /* ------------------------------------------------------------------ viewer */
 
-static void viewer_release(void *ctx)
-{
-    struct app_nature_cam *s = ctx;
-    atomic_store(&s->viewer_frame_busy, false);
-}
-
 /* Push viewer_photo shifted by viewer_dx (the gap shows the background).
- * While GSP still reads the previous frame, defer to the tick. */
+ * While GSP still holds both preview frames, defer to the tick. */
 static void viewer_compose(struct app_nature_cam *s)
 {
-    if (atomic_load(&s->viewer_frame_busy)) {
+    int slot;
+    uint16_t *frame = nc_preview_acquire(s, &slot);
+    if (!frame) {
         s->viewer_redraw = true;
         return;
     }
@@ -335,7 +369,7 @@ static void viewer_compose(struct app_nature_cam *s)
     const int32_t dx = s->viewer_dx > NC_FRAME ? NC_FRAME : (s->viewer_dx < -NC_FRAME ? -NC_FRAME : s->viewer_dx);
     const int32_t ad = dx < 0 ? -dx : dx, keep = NC_FRAME - ad;
     for (int y = 0; y < NC_FRAME; ++y) {
-        uint16_t *dst = s->viewer_frame + y * NC_FRAME;
+        uint16_t *dst = frame + y * NC_FRAME;
         const uint16_t *src = s->viewer_photo + y * NC_FRAME;
         if (dx >= 0) {
             fill16(dst, ad, VIEWER_BG);
@@ -345,13 +379,7 @@ static void viewer_compose(struct app_nature_cam *s)
             fill16(dst + keep, ad, VIEWER_BG);
         }
     }
-    atomic_store(&s->viewer_frame_busy, true);
-    const esp_gsp_err_t err = esp_gsp_canvas_push(s->ui, GSP_CAMERA_BIND_PREVIEW, s->viewer_frame,
-                                                  NC_FRAME * sizeof(uint16_t), viewer_release, s);
-    if (err != ESP_GSP_OK) {
-        atomic_store(&s->viewer_frame_busy, false);
-        nc_remember(s, err);
-    }
+    (void)nc_preview_push(s, slot);
 }
 
 /* index is chronological (0 = oldest); the grid and the counter run newest first. */

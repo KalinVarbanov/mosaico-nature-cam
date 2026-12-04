@@ -110,6 +110,12 @@ for i in range(FILTER_COUNT):
                            bg_color=WHITE), i != 0)
 visible_bind(container("toast", "cam_ui", x=130, y=96, w=220, h=28, radius=14, bg_color="#0A0A0CC8"), True)
 label("", 0, 0, 220, 28, "toast", name="toast_text", size=12, align="center")
+# Camera status: no module, not enough memory, not streaming (hidden when live).
+visible_bind(container("cam_status", "cam_ui", x=60, y=150, w=360, h=130, radius=24, bg_color="#0A0A0CE6",
+                       border_color="#FFFFFF33", border_width=1), True)
+label("", 0, 24, 360, 26, "cam_status", name="cam_status_title", size=17, bold=True, align="center")
+label("", 0, 62, 360, 20, "cam_status", name="cam_status_line1", size=13, color="#BDBDBD", align="center")
+label("", 0, 84, 360, 20, "cam_status", name="cam_status_line2", size=13, color="#BDBDBD", align="center")
 container(None, "cam_ui", x=80, y=398, w=60, h=60, radius=18, bg_color=GLASS)
 add({"type": "image", "name": "tile", "bind": "tile", "parent_name": "cam_ui", "x": 82, "y": 400,
      "w": TILE, "h": TILE, "image": "tile_placeholder.png", "codec": "lossless"})

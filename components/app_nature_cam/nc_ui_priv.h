@@ -57,6 +57,7 @@ struct app_nature_cam {
     atomic_int capture_result;
     atomic_uint capture_count;
     atomic_bool ui_canvas;      /* preview canvas owned by the UI (not the camera) */
+    atomic_int camera_state;    /* app_nc_camera_state_t from the platform */
 
     /* UI task only. */
     void *timer;
@@ -68,6 +69,10 @@ struct app_nature_cam {
     unsigned toast_ticks;
     unsigned flash_ticks;
     unsigned save_ticks;
+    app_nc_camera_state_t status_state; /* last camera state seen by the tick */
+    unsigned status_wait;       /* ticks spent in STARTING */
+    int status_shown;           /* state + 1 on screen, 0 = hidden, -1 = refresh */
+    bool status_bg;             /* dark frame still to push behind the message */
     bool pointer_down;
     bool pointer_wait_release;  /* after a screen change, until the finger lifts */
     int32_t down_x, down_y, last_x, last_y;
@@ -91,11 +96,14 @@ struct app_nature_cam {
     bool viewer_drag;           /* horizontal swipe in progress */
     bool viewer_settle;         /* animating viewer_dx back to 0 */
     int32_t viewer_dx;          /* photo offset while swiping, px */
-    uint16_t *viewer_photo;     /* decoded photo; viewer_frame is the shifted copy GSP reads */
+    uint16_t *viewer_photo;     /* decoded photo; a preview frame holds the shifted copy GSP reads */
     bool chrome;
     bool confirm_open;
-    uint16_t *viewer_frame;     /* NC_FRAME^2 RGB565 */
-    atomic_bool viewer_frame_busy;
+    /* Two NC_FRAME^2 RGB565 frames for the preview bind (viewer, share screen).
+     * GSP keeps the shown frame until the next one has rendered, so one frame
+     * alone would stay busy forever after the first push. */
+    uint16_t *preview_frames[2];
+    atomic_bool preview_busy[2];
 
     /* Camera tile. */
     uint16_t *tile;             /* NC_TILE^2 */
@@ -116,6 +124,9 @@ struct app_nature_cam {
 /* app_nature_cam.c */
 void nc_remember(struct app_nature_cam *s, esp_gsp_err_t err);
 void nc_toast(struct app_nature_cam *s, const char *text);
+/* A free preview frame (NULL while GSP holds both) and its push to the preview bind. */
+uint16_t *nc_preview_acquire(struct app_nature_cam *s, int *out_slot);
+bool nc_preview_push(struct app_nature_cam *s, int slot);
 void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode);
 void nc_refresh_count(struct app_nature_cam *s);
 
