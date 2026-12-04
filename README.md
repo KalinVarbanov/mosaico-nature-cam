@@ -80,7 +80,7 @@ with the board connected:
 
 ```sh
 cd projects/nature_cam
-python ../../mosaico.py iris system-update --bundle release/nature-cam-1.0.1.irisfw
+python ../../mosaico.py iris system-update --bundle release/nature-cam-1.0.2.irisfw
 ```
 
 With `--bundle`, `mosaico.py` takes the project from the current folder and does

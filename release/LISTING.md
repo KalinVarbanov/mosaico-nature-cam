@@ -1,4 +1,4 @@
-# IDEA Center listing: Nature Cam 1.0.1
+# IDEA Center listing: Nature Cam 1.0.2
 
 Copy each field into the "Software" publishing form on mosaico.ai.
 
@@ -38,8 +38,8 @@ own photos, and the camera screens by the real UI in the PC simulator; see
 
 ## Software Files
 
-`nature-cam-1.0.1.irisfw` (Vibe Mode 0.2 System Update bundle, 1,599,440 bytes,
-SHA-256 `f2dad82e60f1f76a62553f6db3bb1128568dcbdcbe270e445c5019f0ec93490e`)
+`nature-cam-1.0.2.irisfw` (Vibe Mode 0.2 System Update bundle, 1,610,825 bytes,
+SHA-256 `e54422376dd8538d3b72a8201d2bacd252bd8c33263a4db1aad1f0bfcbafd4ef`)
 
 ## Content (Markdown)
 

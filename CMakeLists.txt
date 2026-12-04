@@ -15,5 +15,5 @@ list(APPEND EXTRA_COMPONENT_DIRS
 include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/mosaico_idf_project.cmake")
 # Must follow the shared Recovery defaults to take effect; see the file.
 list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.bootloader.defaults")
-project(nature_cam VERSION 1.0.1)
+project(nature_cam VERSION 1.0.2)
 include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/system_update.cmake")
