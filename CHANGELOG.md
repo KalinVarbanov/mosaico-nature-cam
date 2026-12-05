@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.3
+
+- Fixed: "Not enough memory" on boards with 16 MB PSRAM (IDEA Center review:
+  `camera start failed: ESP_ERR_NO_MEM (PSRAM free 4400 KB)`). The camera is
+  closed while the gallery, viewer or share screen is open and reopens in
+  about 0.3 s; the gallery's 2.7 MB of buffers are allocated only while it is
+  open. With 16 MB, 2.2 MB stay free with the camera running.
+- New: ⇄ button on the camera screen mirrors the image for the camera turned
+  away from you (live view and photos; remembered).
+- The gallery viewer wraps around: after the oldest photo comes the newest and
+  back.
+- Fixed: the gallery tile on the camera screen did not update after the first
+  picture it showed (blank after starting with no photos).
+- Removed the hidden CORAL filter (its filter id stays reserved, so saved
+  looks and photo metadata are unaffected).
+- Startup logs the free PSRAM after each stage.
+
 ## 1.0.2
 
 - Fixed: swiping between photos in the gallery viewer changed the title and

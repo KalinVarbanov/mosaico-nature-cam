@@ -24,7 +24,7 @@ downloaded to a phone or computer over Wi-Fi.
 
 Palettes: Ink, Mono, Cyanotype, Riso, Moss, Sepia and Amber, each with Invert.
 The filter, its settings and the palette are remembered across restarts.
-STIPPLE, GRAIN, CORAL and SUNFLOWER remain in the filter engine but are not
+STIPPLE, GRAIN and SUNFLOWER remain in the filter engine but are not
 offered by the camera; re-enable them in `ACTIVE[]` in
 `components/app_filters/nc_common.c`.
 
@@ -34,6 +34,8 @@ offered by the camera; re-enable them in `ACTIVE[]` in
 - Camera subboard (OV3640 or SC101IOT) in the **left** slot. Tested with
   SC101IOT; the live preview runs at about 6–13 fps depending on the filter.
 - Wi-Fi sharing uses the network saved in Vibe Mode.
+- Runs on boards with 16 MB PSRAM: the camera is closed while the gallery is
+  open, and the gallery's buffers exist only then.
 
 ## Using it
 
@@ -42,10 +44,11 @@ offered by the camera; re-enable them in `ACTIVE[]` in
 | Input | Action |
 | --- | --- |
 | Swipe left/right on the preview, or ‹ › | Change filter |
+| ⇄ (top right) | Mirror the image when the camera faces away from you |
 | Shutter, or the top (AI) button | Take a photo |
 | ≡ | Filter settings: buttons for choices, sliders for values, palette, Invert |
 | Counter tile (bottom left) | Gallery |
-| Tap a photo in the gallery | Open it; swipe left/right for the other photos, tap to hide the bars |
+| Tap a photo in the gallery | Open it; swipe left/right for the other photos (wraps around), tap to hide the bars |
 | Name | Give the photo a title with the on-screen keyboard |
 | ✕ Delete | Delete the photo (asks first) |
 | Wi-Fi (gallery) or Share (viewer) | Start sharing: the screen shows the address and a QR code |
@@ -80,7 +83,7 @@ with the board connected:
 
 ```sh
 cd projects/nature_cam
-python ../../mosaico.py iris system-update --bundle release/nature-cam-1.0.2.irisfw
+python ../../mosaico.py iris system-update --bundle release/nature-cam-1.0.3.irisfw
 ```
 
 With `--bundle`, `mosaico.py` takes the project from the current folder and does

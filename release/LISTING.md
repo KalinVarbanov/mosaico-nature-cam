@@ -1,4 +1,4 @@
-# IDEA Center listing: Nature Cam 1.0.2
+# IDEA Center listing: Nature Cam 1.0.3
 
 Copy each field into the "Software" publishing form on mosaico.ai.
 
@@ -38,8 +38,8 @@ own photos, and the camera screens by the real UI in the PC simulator; see
 
 ## Software Files
 
-`nature-cam-1.0.2.irisfw` (Vibe Mode 0.2 System Update bundle, 1,610,825 bytes,
-SHA-256 `e54422376dd8538d3b72a8201d2bacd252bd8c33263a4db1aad1f0bfcbafd4ef`)
+`nature-cam-1.0.3.irisfw` (Vibe Mode 0.2 System Update bundle, 1,612,001 bytes,
+SHA-256 `956696cc81a78ff7dd01438bf163cd8e9e9fa3327e09edb47bd9f5fc84adc3e9`)
 
 ## Content (Markdown)
 
@@ -63,7 +63,7 @@ Every filter draws in two colours (ink and paper) from seven palettes: Ink, Mono
 ### Gallery
 
 - Tap the counter tile to see all photos, newest first.
-- Open a photo and swipe left or right to browse; the photo follows your finger.
+- Open a photo and swipe left or right to browse; the photo follows your finger, and browsing wraps around from the last photo to the first.
 - Give a photo a title with the on-screen keyboard, or delete it (the camera asks first).
 - Photos are lossless PNGs in the app's own flash partition (about 7.9 MB, up to 999 photos). Your Vibe Mode files are never touched.
 
@@ -75,13 +75,13 @@ Tap **Wi-Fi** in the gallery or **Share** on a photo. The camera joins the Wi-Fi
 
 1. Insert the camera subboard in the left slot and start Nature Cam.
 2. Swipe left or right on the preview (or tap ‹ ›) to change the filter.
-3. Tap ≡ to adjust the filter, pick a palette or invert the colours.
+3. Tap ≡ to adjust the filter, pick a palette or invert the colours. Turned the camera away from you? Tap ⇄ to mirror the image.
 4. Press the shutter or the top (AI) button to take a photo.
 5. Tap the counter tile to open the gallery.
 
 ### Compatibility
 
-- ESP-Mosaico (ESP32-S31), Vibe Mode 0.2 or later.
+- ESP-Mosaico (ESP32-S31) with 16 MB PSRAM or more, Vibe Mode 0.2 or later.
 - Camera subboard OV3640 or SC101IOT (tested with SC101IOT) in the left slot.
 - Wi-Fi sharing needs a Wi-Fi network saved in Vibe Mode.
 - Install with System Update the first time: it adds the photos partition.
