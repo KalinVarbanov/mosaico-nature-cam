@@ -150,6 +150,7 @@ static void refresh_filter(struct app_nature_cam *s)
     for (int i = 0; i < CAROUSEL_DOTS; ++i) {
         nc_remember(s, DOT_VISIBLE[i](s->ui, i == active));
     }
+    nc_remember(s, gsp_camera_mirror_on_set_visible(s->ui, s->look.mirror));
 }
 
 static void refresh_row_value(struct app_nature_cam *s, int row)
@@ -230,6 +231,25 @@ static void step_filter(struct app_nature_cam *s, int step)
     }
 }
 
+/* Dark preview while the camera (re)starts. Setting it also drops the last
+ * gallery, viewer or share frame, so their buffers can be freed; the camera's
+ * first pushed frame replaces it. */
+static void camera_bg_draw(const esp_gsp_canvas_surface_t *sf, void *ctx)
+{
+    (void)ctx;
+    for (uint16_t r = 0; r < sf->height; ++r) {
+        uint8_t *line = (uint8_t *)sf->pixels + (size_t)r * sf->stride_bytes;
+        if (sf->pixel_format != ESP_GSP_CANVAS_PIXEL_RGB565) {
+            memset(line, 0, (size_t)sf->width * 3);
+            continue;
+        }
+        uint16_t *row = (uint16_t *)line;
+        for (uint16_t x = 0; x < sf->width; ++x) {
+            row[x] = STATUS_BG;
+        }
+    }
+}
+
 void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode)
 {
     const bool camera = mode == MODE_CAMERA || mode == MODE_SHEET;
@@ -250,6 +270,10 @@ void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode)
         /* The UI owns the preview canvas outside the camera screens; the
          * camera's next pushed frame takes it back. */
         atomic_store(&s->ui_canvas, !camera);
+        if (camera) {
+            nc_remember(s, esp_gsp_canvas_set_draw_cb(s->ui, GSP_CAMERA_BIND_PREVIEW, camera_bg_draw, s));
+            nc_gallery_release_later(s);
+        }
         s->hooks.preview_enable(s->hooks.ctx, camera);
     }
     if (mode == MODE_SHEET) {
@@ -257,7 +281,6 @@ void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode)
     }
     if (mode == MODE_CAMERA) {
         nc_tile_refresh(s);
-        s->status_bg = s->status_shown > 0;   /* cover the frame the last screen left */
     }
 }
 
@@ -283,8 +306,7 @@ static app_nc_camera_state_t camera_state(const struct app_nature_cam *s)
            : APP_NC_CAMERA_FAILED;
 }
 
-/* Show or hide the message over the live view. Without a camera nothing
- * replaces the last gallery or share frame, so a dark frame is pushed. */
+/* Show or hide the message over the live view (dark camera_bg_draw behind it). */
 static void camera_status_tick(struct app_nature_cam *s)
 {
     const app_nc_camera_state_t state = camera_state(s);
@@ -304,21 +326,9 @@ static void camera_status_tick(struct app_nature_cam *s)
         nc_remember(s, gsp_camera_cam_status_line2_set_text(s->ui, CAMERA_TEXT[state].line2));
         nc_remember(s, gsp_camera_cam_status_set_visible(s->ui, true));
         s->status_shown = (int)state + 1;
-        s->status_bg = true;
     } else if (!show && s->status_shown != 0) {
         nc_remember(s, gsp_camera_cam_status_set_visible(s->ui, false));
         s->status_shown = 0;
-        s->status_bg = false;
-    }
-    if (s->status_bg && s->mode == MODE_CAMERA && state != APP_NC_CAMERA_READY) {
-        int slot;
-        uint16_t *frame = nc_preview_acquire(s, &slot);
-        if (frame) {
-            for (int i = 0; i < NC_FRAME * NC_FRAME; ++i) {
-                frame[i] = STATUS_BG;
-            }
-            s->status_bg = !nc_preview_push(s, slot);
-        }
     }
 }
 
@@ -433,7 +443,13 @@ static void on_event(esp_gsp_handle_t ui, const esp_gsp_event_t *ev, void *ctx)
     if (s->mode == MODE_RENAME && nc_rename_event(s, ev)) {
         return;
     }
-    if (gsp_camera_event_is_btn_prev(ev)) {
+    if (gsp_camera_event_is_btn_mirror(ev)) {
+        look_write_begin(s);
+        s->look.mirror = !s->look.mirror;
+        look_write_end(s);
+        refresh_filter(s);
+        nc_toast(s, s->look.mirror ? "Mirror on" : "Mirror off");
+    } else if (gsp_camera_event_is_btn_prev(ev)) {
         step_filter(s, -1);
     } else if (gsp_camera_event_is_btn_next(ev)) {
         step_filter(s, 1);
@@ -540,6 +556,12 @@ static void tick(esp_gsp_handle_t ui, void *ctx)
         break;
     case MODE_CAMERA:
         nc_tile_refresh(s);     /* retries while the previous tile frame is in flight */
+        nc_gallery_wait_tick(s);
+        nc_gallery_release_tick(s);
+        break;
+    case MODE_SHEET:
+        nc_gallery_wait_tick(s);
+        nc_gallery_release_tick(s);
         break;
     default:
         break;

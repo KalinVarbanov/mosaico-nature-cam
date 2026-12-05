@@ -22,9 +22,17 @@ platform hooks used by `app_nature_cam`.
   enough memory", and the gallery and sharing keep working.
 - When frames stop arriving the stream is restarted twice, then the camera is
   closed and reopened from scratch (this also covers a removed module).
+- While the live view is paused (gallery, viewer, share screen) the camera is
+  closed, so its 4.9 MB of frames are free for the gallery; it reopens in about
+  0.3 s when the live view resumes. For the first 2 s after resuming a memory
+  shortage is reported as "starting" and retried every 60 ms, because the UI
+  frees its gallery buffers just after the camera screen returns. Together
+  with the controller's on-demand gallery buffers this fits a 16 MB PSRAM
+  board (ESP32-S31NRV16): about 2.2 MB stay free with the camera running.
 - Converts each UYVY frame with the PPA: centre crop 640x640, rotate 270°,
   mirror Y, scale to 480x480 RGB565 (same geometry as the BSP
-  `camera_photo_app` example).
+  `camera_photo_app` example). The look's `mirror` flag adds mirror X for the
+  camera turned away from the user (applied from the next frame, at no cost).
 - For previews the PPA scales straight to a 240x240 source (640 crop x 3/8),
   which `nc_engine_render_src()` filters at preview quality; captures use a
   480x480 source. The rendered frame is lent to GSP. Two preview buffers alternate; a buffer is reused only after
@@ -58,7 +66,7 @@ Preview render per frame at default settings (one real frame through each filter
 | 1-BIT | 29 ms | | CELLS | 88 ms |
 | HALFTONE | 38 ms | | | |
 
-Hidden filters: SUNFLOWER 17 ms, GRAIN 51 ms, STIPPLE 50 ms, CORAL 126 ms.
+Hidden filters: SUNFLOWER 17 ms, GRAIN 51 ms, STIPPLE 50 ms.
 The display is the frame-rate ceiling: about 14-15 fps for the light filters,
 with TE compose overlap enabled in `app_display`. Build with
 `-DNC_BOOT_BENCHMARK=1` (target_compile_definitions on this component) to log
@@ -69,8 +77,8 @@ camera grab, filter render and display wait.
 
 Single instance. `nc_pipeline` runs on core 1 at priority 2, below the GSP
 render task (4) so touch and UI updates always preempt filtering. It owns the
-camera, PPA client, filter engine and all frame buffers (~5.5 MB PSRAM in
-total). Hooks run on the GSP task; `photo_load` reuses the JPEG staging buffer,
+camera, PPA client, filter engine and all frame buffers (~4.9 MB of
+filter and preview buffers, plus ~4.9 MB of camera frames while it is open). Hooks run on the GSP task; `photo_load` reuses the JPEG staging buffer,
 which is safe because the controller never opens the gallery during a capture
 and the pipeline is paused while the gallery is open.
 

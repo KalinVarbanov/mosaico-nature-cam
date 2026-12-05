@@ -72,7 +72,9 @@ struct app_nature_cam {
     app_nc_camera_state_t status_state; /* last camera state seen by the tick */
     unsigned status_wait;       /* ticks spent in STARTING */
     int status_shown;           /* state + 1 on screen, 0 = hidden, -1 = refresh */
-    bool status_bg;             /* dark frame still to push behind the message */
+    bool gallery_ready;         /* gallery buffers allocated */
+    unsigned gallery_free_ticks;    /* countdown to freeing them, 0 = none */
+    unsigned gallery_wait_ticks;    /* gallery requested, waiting for the camera's memory */
     bool pointer_down;
     bool pointer_wait_release;  /* after a screen change, until the finger lifts */
     int32_t down_x, down_y, last_x, last_y;
@@ -106,8 +108,10 @@ struct app_nature_cam {
     atomic_bool preview_busy[2];
 
     /* Camera tile. */
-    uint16_t *tile;             /* NC_TILE^2 */
-    atomic_bool tile_busy;
+    /* Two NC_TILE^2 frames: GSP keeps the shown one until the next has rendered. */
+    uint16_t *tile[2];
+    uint16_t *tile_thumb;       /* APP_NC_THUMB^2 decode scratch while the gallery cache is freed */
+    atomic_bool tile_busy[2];
     int32_t tile_count;         /* photo count the tile shows, -1 = stale */
 
     /* Rename. */
@@ -126,6 +130,14 @@ void nc_remember(struct app_nature_cam *s, esp_gsp_err_t err);
 void nc_toast(struct app_nature_cam *s, const char *text);
 /* A free preview frame (NULL while GSP holds both) and its push to the preview bind. */
 uint16_t *nc_preview_acquire(struct app_nature_cam *s, int *out_slot);
+/* Gallery buffers (thumbnails, viewer and preview frames, ~2.7 MB) exist only
+ * while a gallery screen is open, so the camera has the memory otherwise.
+ * acquire: false when they cannot be allocated. release_later: free them a
+ * few ticks after returning to the camera, once GSP released every frame. */
+bool nc_gallery_acquire(struct app_nature_cam *s);
+void nc_gallery_release_later(struct app_nature_cam *s);
+void nc_gallery_release_tick(struct app_nature_cam *s);
+void nc_gallery_wait_tick(struct app_nature_cam *s);
 bool nc_preview_push(struct app_nature_cam *s, int slot);
 void nc_set_mode(struct app_nature_cam *s, ui_mode_t mode);
 void nc_refresh_count(struct app_nature_cam *s);

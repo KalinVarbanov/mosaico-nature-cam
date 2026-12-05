@@ -23,7 +23,7 @@ typedef enum {
     NC_FILTER_STIPPLE,
     NC_FILTER_CELLS,
     NC_FILTER_GRAIN,
-    NC_FILTER_CORAL,
+    NC_FILTER_RETIRED_5,      /**< No filter (was CORAL): ids are stored in looks and photos. */
     NC_FILTER_TOPO,
     NC_FILTER_SUNFLOWER,
     NC_FILTER_ASCII,
@@ -63,6 +63,10 @@ typedef struct {
     int32_t values[NC_FILTER_COUNT][NC_MAX_PARAMS];
     uint8_t palette;
     bool invert;
+    /** Flip left-right, for the camera turned away from the user. The engine
+     *  ignores it; the camera applies it while scaling the source. Sits in
+     *  former padding, so stored looks keep their size. */
+    bool mirror;
 } nc_look_t;
 
 typedef enum {
@@ -92,15 +96,14 @@ bool nc_look_sanitize(nc_look_t *look);
 /** Format the current value of a parameter ("1.2px", "Floyd"). */
 void nc_param_format(const nc_param_desc_t *desc, int32_t value, char *out, size_t out_size);
 
-/** Allocates all work buffers (~3.5 MB) with alloc; returns 0 on success. */
+/** Allocates all work buffers (~2.4 MB) with alloc; returns 0 on success. */
 int nc_engine_create(nc_alloc_fn_t alloc, nc_free_fn_t release, nc_engine_t **out_engine);
 void nc_engine_destroy(nc_engine_t *engine);
 
 /** Render one frame. src and dst are NC_FRAME x NC_FRAME RGB565 (native
  *  little-endian uint16, tightly packed) and must not overlap. Not thread
- *  safe: one engine per rendering task. CORAL keeps an evolving simulation
- *  between PREVIEW calls; a CAPTURE call renders its current state at full
- *  resolution without advancing it. Returns 0 on success. */
+ *  safe: one engine per rendering task. Returns 0 on success (-1 for a
+ *  retired filter id). */
 int nc_engine_render(nc_engine_t *engine, const nc_look_t *look, const uint16_t *src,
                      uint16_t *dst, nc_quality_t quality);
 
@@ -121,9 +124,6 @@ typedef struct {
     int64_t upscale_us;     /* work resolution -> 480 */
 } nc_render_timing_t;
 void nc_engine_last_timing(const nc_engine_t *engine, nc_render_timing_t *out);
-
-/** Discard the CORAL simulation so it regrows from the next frame. */
-void nc_engine_reset_state(nc_engine_t *engine);
 
 #ifdef __cplusplus
 }

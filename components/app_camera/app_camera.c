@@ -37,6 +37,8 @@
 #define TASK_PRIORITY           2
 #define TASK_CORE               1
 #define CAMERA_RETRY_MS         500
+#define CAMERA_GRACE_US         (2 * 1000 * 1000)   /* low memory is expected briefly after the gallery */
+#define CAMERA_GRACE_RETRY_MS   60
 #define GET_FRAME_FAILURES      3
 #define CAMERA_RESTARTS         2           /* stream restarts before a full reopen */
 #define CAPTURE_HOLD_MS         450         /* keep the captured frame on screen */
@@ -159,7 +161,9 @@ static esp_err_t camera_open_mode(size_t mode)
 }
 
 /* One attempt over the modes; sets the state the UI shows. */
-static esp_err_t camera_open(void)
+/* quiet_low_memory: report a memory shortage as still starting (the UI is
+ * freeing its gallery buffers right after the live view resumes). */
+static esp_err_t camera_open(bool quiet_low_memory)
 {
     esp_err_t err = ESP_ERR_NO_MEM;
     for (size_t mode = 0; mode < CAMERA_MODE_COUNT; ++mode) {
@@ -178,6 +182,10 @@ static esp_err_t camera_open(void)
             break;                  /* a real camera fault, not memory */
         }
         err = ESP_ERR_NO_MEM;
+    }
+    if (err == ESP_ERR_NO_MEM && quiet_low_memory) {
+        set_state(APP_NC_CAMERA_STARTING);
+        return err;
     }
     const app_nc_camera_state_t state = err == ESP_ERR_NO_MEM ? APP_NC_CAMERA_LOW_MEMORY
                                         : ((err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND)
@@ -239,7 +247,9 @@ static esp_err_t convert_frame(const mosaico_camera_frame_t *frame, uint16_t *ou
         .rotation_angle = PPA_SRM_ROTATION_ANGLE_270,
         .scale_x = (float)side / (float)crop,
         .scale_y = (float)side / (float)crop,
-        .mirror_x = false,
+        /* mirror_y makes the selfie view; mirror_x undoes it for the
+         * camera turned away (the look's mirror toggle, one frame late). */
+        .mirror_x = s_cam.look.mirror,
         .mirror_y = true,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
@@ -341,33 +351,53 @@ static void log_stats(int64_t now)
     s_cam.stat_since_us = now;
 }
 
-/* Wait for a working camera (a module plugged in later is picked up);
- * captures requested meanwhile fail at once so the UI never waits on a
- * camera that is not streaming. */
-static void wait_for_camera(void)
+static void log_camera_info(void)
 {
-    while (true) {
-        if (camera_open() == ESP_OK) {
-            return;
+    mosaico_camera_info_t info = { 0 };
+    if (s_cam.camera && mosaico_camera_get_info(s_cam.camera, &info) == ESP_OK) {
+        ESP_LOGI(TAG, "camera %" PRIu32 "x%" PRIu32 " fmt 0x%08" PRIx32 " %" PRIu32 " fps", info.width,
+                 info.height, info.pixel_format, info.frame_rate);
+    }
+}
+
+/* Answer a capture requested while no camera streams. */
+static void refuse_capture(void)
+{
+    if (atomic_exchange(&s_cam.capture_request, false)) {
+        app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
+    }
+}
+
+/* Wait for a working camera (a module plugged in later is picked up).
+ * Returns false when the live view was paused meanwhile: the camera is then
+ * left closed so the gallery has its memory. Captures requested meanwhile
+ * fail at once so the UI never waits on a camera that is not streaming. */
+static bool wait_for_camera(void)
+{
+    const int64_t t0 = esp_timer_get_time();
+    while (atomic_load(&s_cam.preview_enabled)) {
+        const bool grace = esp_timer_get_time() - t0 < CAMERA_GRACE_US;
+        const esp_err_t err = camera_open(grace);
+        if (err == ESP_OK) {
+            log_camera_info();
+            return true;
         }
         if (s_cam.camera) {
             /* Cleanup failed: the context cannot be reopened safely. */
             ESP_LOGE(TAG, "camera cleanup incomplete; not retrying");
             set_state(APP_NC_CAMERA_FAILED);
             while (true) {
-                if (atomic_exchange(&s_cam.capture_request, false)) {
-                    app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
-                }
+                refuse_capture();
                 vTaskDelay(pdMS_TO_TICKS(20));
             }
         }
-        for (int t = 0; t < CAMERA_RETRY_MS / 20; ++t) {
-            if (atomic_exchange(&s_cam.capture_request, false)) {
-                app_nature_cam_capture_done(s_cam.controller, APP_NC_CAPTURE_NO_CAMERA, app_photos_count());
-            }
+        const int retry_ms = grace && err == ESP_ERR_NO_MEM ? CAMERA_GRACE_RETRY_MS : CAMERA_RETRY_MS;
+        for (int t = 0; t < retry_ms / 20 && atomic_load(&s_cam.preview_enabled); ++t) {
+            refuse_capture();
             vTaskDelay(pdMS_TO_TICKS(20));
         }
     }
+    return false;
 }
 
 #ifndef NC_BOOT_BENCHMARK
@@ -383,6 +413,9 @@ static void boot_benchmark(void)
     }
     nc_look_default(&s_cam.look);
     for (int f = 0; f < NC_FILTER_COUNT; ++f) {
+        if (f == NC_FILTER_RETIRED_5) {
+            continue;
+        }
         s_cam.look.filter = (nc_filter_t)f;
         const int64_t t0 = esp_timer_get_time();
         (void)nc_engine_render_src(s_cam.engine, &s_cam.look, s_cam.preview_src, PREVIEW_SRC,
@@ -394,35 +427,41 @@ static void boot_benchmark(void)
                  nc_filter_desc((nc_filter_t)f)->name, (long long)total, (long long)t.luma_us,
                  (long long)t.filter_us, (long long)t.upscale_us);
     }
-    nc_engine_reset_state(s_cam.engine);
 }
 #endif
-
-static void log_camera_info(void)
-{
-    mosaico_camera_info_t info = { 0 };
-    if (s_cam.camera && mosaico_camera_get_info(s_cam.camera, &info) == ESP_OK) {
-        ESP_LOGI(TAG, "camera %" PRIu32 "x%" PRIu32 " fmt 0x%08" PRIx32 " %" PRIu32 " fps", info.width,
-                 info.height, info.pixel_format, info.frame_rate);
-    }
-}
 
 static void pipeline_task(void *arg)
 {
     (void)arg;
-    wait_for_camera();
 #if NC_BOOT_BENCHMARK
-    boot_benchmark();
+    if (wait_for_camera()) {
+        boot_benchmark();
+    }
 #endif
-    log_camera_info();
     int failures = 0, restarts = 0;
     while (true) {
-        if (atomic_exchange(&s_cam.capture_request, false)) {
-            do_capture();
+        if (!atomic_load(&s_cam.preview_enabled)) {
+            /* Gallery or share screen: close the camera so its 5 MB of frames
+             * are free for the gallery; it reopens in ~0.3 s on return. */
+            if (s_cam.camera && !atomic_load(&s_cam.capture_request)) {
+                if (camera_close() == ESP_OK) {
+                    ESP_LOGI(TAG, "camera closed while the live view is paused");
+                    set_state(APP_NC_CAMERA_STARTING);
+                } else {
+                    ESP_LOGE(TAG, "camera close failed");
+                }
+            }
+            refuse_capture();
+            vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        if (!atomic_load(&s_cam.preview_enabled)) {
-            vTaskDelay(pdMS_TO_TICKS(20));
+        if (!s_cam.camera) {
+            failures = restarts = 0;
+            (void)wait_for_camera();
+            continue;
+        }
+        if (atomic_exchange(&s_cam.capture_request, false)) {
+            do_capture();
             continue;
         }
         const int slot = !atomic_load(&s_cam.busy[0]) ? 0 : (!atomic_load(&s_cam.busy[1]) ? 1 : -1);
@@ -453,8 +492,6 @@ static void pipeline_task(void *arg)
                     continue;
                 }
                 set_state(APP_NC_CAMERA_STARTING);
-                wait_for_camera();
-                log_camera_info();
             }
             continue;
         }

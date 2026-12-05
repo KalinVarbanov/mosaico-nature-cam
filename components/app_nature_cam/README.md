@@ -37,9 +37,15 @@ and commit both outputs.
 - The camera state starts as `STARTING` ("Starting camera..." appears only after
   a second). Any state but `READY` shows a message over a dark live view and
   the shutter only shows a toast; the gallery and sharing stay available.
-- The photo viewer and the share screen draw into two alternating preview
-  frames: GSP keeps the shown frame until the next one has rendered, so one
-  frame would stay busy forever after the first push.
+- The photo viewer, the share screen and the camera tile draw into two
+  alternating frames each: GSP keeps the shown frame until the next one has
+  rendered, so one frame would stay busy forever after the first push.
+- Gallery buffers (36 thumbnail slots, the decoded photo and two preview
+  frames, about 2.7 MB) exist only while a gallery screen is open. Opening the
+  gallery from the camera pauses the live view first and waits up to 2 s for
+  the platform to free the camera's memory; leaving it sets a dark preview
+  (which drops the last gallery frame) and frees the buffers 200 ms later.
+  The camera tile decodes into its own 37 KB scratch.
 - Destroy only after frame producers and GSP dispatch are quiesced.
 
 ## Interaction
@@ -47,8 +53,9 @@ and commit both outputs.
 | Input | Action |
 | --- | --- |
 | Swipe left/right on the image, or tap ‹ › | Previous / next filter |
+| ⇄ (top right) | Mirror the image, for the camera turned away from you; lit while on, remembered |
 | Shutter | Capture at 480x480 with the current look |
 | ≡ | Settings sheet: choice parameters (2–4 options) as buttons, numeric ones as sliders, seven palettes, Invert; tap above it or Done to close |
 | Counter tile | Gallery grid (newest first, scrolls); tap a photo to open it |
-| Viewer | The photo follows the finger; release past 80 px for the neighbour (left = older), tap toggles the bars; Name, Share, Delete (asks first) |
+| Viewer | The photo follows the finger; release past 80 px for the neighbour (left = older, wrapping around at both ends), tap toggles the bars; Name, Share, Delete (asks first) |
 | Share (grid Wi-Fi or viewer Share) | Joins the Vibe Mode Wi-Fi and shows the address and its QR code; Stop returns |

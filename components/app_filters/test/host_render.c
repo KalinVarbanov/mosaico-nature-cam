@@ -58,7 +58,10 @@ int main(int argc, char **argv)
     for (int fi = 0; fi < NC_FILTER_COUNT; ++fi) {
         look.filter = (nc_filter_t)fi;
         const nc_filter_desc_t *d = nc_filter_desc(look.filter);
-        const int warm = fi == NC_FILTER_CORAL ? 120 : 20;
+        if (fi == NC_FILTER_RETIRED_5) {
+            continue;
+        }
+        const int warm = 20;
         double t0 = now_ms();
         for (int i = 0; i < warm; ++i) {
             failures += nc_engine_render(engine, &look, src, dst, NC_QUALITY_PREVIEW) != 0;

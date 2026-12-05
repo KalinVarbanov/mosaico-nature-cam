@@ -22,7 +22,7 @@ GLASS = "#0A0A0CA6"
 WHITE = "#FFFFFF"
 BOLD = "fonts/DejaVuSans-Bold.ttf"
 BG_LETTERS = "абвгдежзийклмнопрстуфхцчшщъьюя"
-CHARSET = ("".join(chr(c) for c in range(32, 127)) + "°‹›≡✕✎·…⇧⌫●" + BG_LETTERS + BG_LETTERS.upper()
+CHARSET = ("".join(chr(c) for c in range(32, 127)) + "°‹›≡✕✎·…⇧⌫●⇄" + BG_LETTERS + BG_LETTERS.upper()
            + "ѝЁё")
 # Rename keyboard: 12 / 11 / 7 character keys (Bulgarian phonetic needs 30).
 KEY_ROWS = (12, 11, 7)
@@ -108,6 +108,10 @@ for i in range(FILTER_COUNT):
 for i in range(FILTER_COUNT):
     visible_bind(container(f"dot_{i}", "cam_ui", x=dot_x0 + i * 12 - 1, y=73, w=8, h=8, radius=4,
                            bg_color=WHITE), i != 0)
+# Mirror toggle (camera turned away from the user): highlighted while on.
+button("btn_mirror", 414, 22, 44, 44, "cam_ui", radius=22, bg_color=GLASS)
+visible_bind(container("mirror_on", "btn_mirror", x=0, y=0, w=44, h=44, radius=22, bg_color="#FFFFFF59"), True)
+label("⇄", 0, 0, 44, 44, "btn_mirror", size=22, bold=True, align="center")
 visible_bind(container("toast", "cam_ui", x=130, y=96, w=220, h=28, radius=14, bg_color="#0A0A0CC8"), True)
 label("", 0, 0, 220, 28, "toast", name="toast_text", size=12, align="center")
 # Camera status: no module, not enough memory, not streaming (hidden when live).

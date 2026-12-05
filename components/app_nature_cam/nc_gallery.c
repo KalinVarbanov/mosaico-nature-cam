@@ -24,7 +24,9 @@
 #define VIEWER_TOP          100         /* swipes and taps only between the chrome bars */
 #define VIEWER_BOTTOM       370
 #define SWIPE_COMMIT_PX     80          /* release past this to change photo */
-#define EDGE_RESIST         3           /* drag divisor at the first/last photo */
+#define GALLERY_FREE_TICKS  4           /* ~200 ms after leaving the gallery */
+#define GALLERY_WAIT_TICKS  40          /* up to 2 s for the camera to hand back its memory */
+#define EDGE_RESIST         3           /* drag divisor with a single photo */
 
 static uint8_t s_corner[NC_GRID_RADIUS];    /* inset per edge row of a rounded cell */
 
@@ -39,21 +41,98 @@ esp_gsp_err_t nc_gallery_init(struct app_nature_cam *s)
     }
     for (int i = 0; i < NC_THUMB_SLOTS; ++i) {
         s->slots[i].index = -1;
-        s->slots[i].px = malloc(THUMB_PIXELS * sizeof(uint16_t));
-        if (!s->slots[i].px) {
-            return ESP_GSP_ERR_NO_MEM;
-        }
     }
     for (int i = 0; i < 2; ++i) {
-        s->preview_frames[i] = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
         atomic_store(&s->preview_busy[i], false);
-        if (!s->preview_frames[i]) {
-            return ESP_GSP_ERR_NO_MEM;
-        }
     }
-    s->viewer_photo = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
-    s->tile = malloc(NC_TILE * NC_TILE * sizeof(uint16_t));
-    return s->viewer_photo && s->tile ? ESP_GSP_OK : ESP_GSP_ERR_NO_MEM;
+    /* Only the camera tile lives all the time; the gallery buffers exist
+     * while a gallery screen is open (nc_gallery_acquire). */
+    for (int i = 0; i < 2; ++i) {
+        s->tile[i] = malloc(NC_TILE * NC_TILE * sizeof(uint16_t));
+        atomic_store(&s->tile_busy[i], false);
+    }
+    s->tile_thumb = malloc(THUMB_PIXELS * sizeof(uint16_t));
+    return s->tile[0] && s->tile[1] && s->tile_thumb ? ESP_GSP_OK : ESP_GSP_ERR_NO_MEM;
+}
+
+static void free_gallery_buffers(struct app_nature_cam *s)
+{
+    for (int i = 0; i < NC_THUMB_SLOTS; ++i) {
+        free(s->slots[i].px);
+        s->slots[i].px = NULL;
+        s->slots[i].index = -1;
+    }
+    memset(s->visible, 0, sizeof(s->visible));
+    for (int i = 0; i < 2; ++i) {
+        free(s->preview_frames[i]);
+        s->preview_frames[i] = NULL;
+    }
+    free(s->viewer_photo);
+    s->viewer_photo = NULL;
+    s->gallery_ready = false;
+}
+
+bool nc_gallery_acquire(struct app_nature_cam *s)
+{
+    s->gallery_free_ticks = 0;
+    if (s->gallery_ready) {
+        return true;
+    }
+    bool ok = true;
+    for (int i = 0; i < NC_THUMB_SLOTS && ok; ++i) {
+        s->slots[i].index = -1;
+        s->slots[i].px = malloc(THUMB_PIXELS * sizeof(uint16_t));
+        ok = s->slots[i].px != NULL;
+    }
+    for (int i = 0; i < 2 && ok; ++i) {
+        s->preview_frames[i] = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
+        ok = s->preview_frames[i] != NULL;
+    }
+    if (ok) {
+        s->viewer_photo = malloc(NC_FRAME * NC_FRAME * sizeof(uint16_t));
+        ok = s->viewer_photo != NULL;
+    }
+    if (!ok) {
+        free_gallery_buffers(s);
+        return false;
+    }
+    s->gallery_ready = true;
+    return true;
+}
+
+void nc_gallery_release_later(struct app_nature_cam *s)
+{
+    if (s->gallery_ready) {
+        s->gallery_free_ticks = GALLERY_FREE_TICKS;
+    }
+}
+
+void nc_gallery_wait_tick(struct app_nature_cam *s)
+{
+    if (!s->gallery_wait_ticks) {
+        return;
+    }
+    if (nc_gallery_acquire(s)) {
+        nc_grid_open(s);
+        return;
+    }
+    if (--s->gallery_wait_ticks == 0) {
+        atomic_store(&s->ui_canvas, false);
+        s->hooks.preview_enable(s->hooks.ctx, true);
+        nc_toast(s, "Not enough memory");
+    }
+}
+
+void nc_gallery_release_tick(struct app_nature_cam *s)
+{
+    if (!s->gallery_free_ticks || --s->gallery_free_ticks) {
+        return;
+    }
+    if (atomic_load(&s->preview_busy[0]) || atomic_load(&s->preview_busy[1])) {
+        s->gallery_free_ticks = 1;  /* GSP still holds a viewer or share frame */
+        return;
+    }
+    free_gallery_buffers(s);
 }
 
 static void preview_release(void *ctx)
@@ -88,18 +167,13 @@ bool nc_preview_push(struct app_nature_cam *s, int slot)
 
 void nc_gallery_free(struct app_nature_cam *s)
 {
-    for (int i = 0; i < NC_THUMB_SLOTS; ++i) {
-        free(s->slots[i].px);
-        s->slots[i].px = NULL;
-    }
+    free_gallery_buffers(s);
     for (int i = 0; i < 2; ++i) {
-        free(s->preview_frames[i]);
-        s->preview_frames[i] = NULL;
+        free(s->tile[i]);
+        s->tile[i] = NULL;
     }
-    free(s->viewer_photo);
-    free(s->tile);
-    s->viewer_photo = NULL;
-    s->tile = NULL;
+    free(s->tile_thumb);
+    s->tile_thumb = NULL;
 }
 
 void nc_thumbs_flush(struct app_nature_cam *s)
@@ -226,6 +300,19 @@ static void grid_labels(struct app_nature_cam *s)
 
 void nc_grid_open(struct app_nature_cam *s)
 {
+    s->gallery_wait_ticks = 0;
+    if (!nc_gallery_acquire(s)) {
+        if (s->mode == MODE_CAMERA || s->mode == MODE_SHEET) {
+            /* On a 16 MB board the gallery fits only once the camera has
+             * closed: pause the live view and open when the memory is back. */
+            atomic_store(&s->ui_canvas, true);
+            s->hooks.preview_enable(s->hooks.ctx, false);
+            s->gallery_wait_ticks = GALLERY_WAIT_TICKS;
+            return;
+        }
+        nc_toast(s, "Not enough memory");
+        return;
+    }
     nc_set_mode(s, MODE_GRID);
     nc_refresh_count(s);
     s->max_scroll = content_height(s->photo_count) - (NC_FRAME - NC_GRID_TOP);
@@ -412,6 +499,10 @@ void nc_viewer_show(struct app_nature_cam *s, uint32_t index)
 
 void nc_viewer_open(struct app_nature_cam *s, uint32_t index)
 {
+    if (!nc_gallery_acquire(s)) {
+        nc_toast(s, "Not enough memory");
+        return;
+    }
     nc_set_mode(s, MODE_VIEWER);
     s->chrome = true;
     s->confirm_open = false;
@@ -435,10 +526,17 @@ void nc_viewer_tick(struct app_nature_cam *s)
     }
 }
 
-/* Dragging right (dx > 0) reveals the newer photo, left the older one, as in the grid. */
-static bool viewer_has_neighbour(const struct app_nature_cam *s, int32_t dx)
+/* Dragging right (dx > 0) reveals the newer photo, left the older one, as in
+ * the grid; past the newest or oldest photo the viewer wraps around. */
+static bool viewer_has_neighbour(const struct app_nature_cam *s)
 {
-    return dx > 0 ? s->viewer_index + 1 < s->photo_count : s->viewer_index > 0;
+    return s->photo_count > 1;
+}
+
+static uint32_t viewer_neighbour(const struct app_nature_cam *s, int32_t dx)
+{
+    return dx > 0 ? (s->viewer_index + 1) % s->photo_count
+           : (s->viewer_index + s->photo_count - 1) % s->photo_count;
 }
 
 void nc_viewer_pointer(struct app_nature_cam *s, int32_t x, int32_t y, bool pressed)
@@ -463,7 +561,7 @@ void nc_viewer_pointer(struct app_nature_cam *s, int32_t x, int32_t y, bool pres
             s->viewer_settle = false;
         }
         if (s->viewer_drag) {
-            s->viewer_dx = viewer_has_neighbour(s, dx) ? dx : dx / EDGE_RESIST;
+            s->viewer_dx = viewer_has_neighbour(s) ? dx : dx / EDGE_RESIST;
             viewer_compose(s);
         }
         return;
@@ -475,8 +573,8 @@ void nc_viewer_pointer(struct app_nature_cam *s, int32_t x, int32_t y, bool pres
     if (s->viewer_drag) {
         s->viewer_drag = false;
         const int32_t dx = s->last_x - s->down_x;
-        if (abs(dx) > SWIPE_COMMIT_PX && viewer_has_neighbour(s, dx)) {
-            nc_viewer_show(s, dx > 0 ? s->viewer_index + 1 : s->viewer_index - 1);
+        if (abs(dx) > SWIPE_COMMIT_PX && viewer_has_neighbour(s)) {
+            nc_viewer_show(s, viewer_neighbour(s, dx));
         } else {
             s->viewer_settle = true;
         }
@@ -524,49 +622,46 @@ void nc_viewer_delete(struct app_nature_cam *s)
 
 static void tile_release(void *ctx)
 {
-    struct app_nature_cam *s = ctx;
-    atomic_store(&s->tile_busy, false);
+    atomic_store((atomic_bool *)ctx, false);
 }
 
 void nc_tile_refresh(struct app_nature_cam *s)
 {
-    if (s->tile_count == (int32_t)s->photo_count || atomic_load(&s->tile_busy)) {
+    if (s->tile_count == (int32_t)s->photo_count) {
         return;
     }
+    const int k = !atomic_load(&s->tile_busy[0]) ? 0 : (!atomic_load(&s->tile_busy[1]) ? 1 : -1);
+    if (k < 0) {
+        return;                 /* both in flight: retried on the next tick */
+    }
+    uint16_t *tile = s->tile[k];
     bool have = false;
     if (s->photo_count > 0) {
-        /* Borrow the LRU-oldest cache slot as decode scratch for the newest thumbnail. */
-        thumb_slot_t *slot = slot_find(s, (int32_t)s->photo_count - 1);
-        if (!slot) {
-            slot = &s->slots[0];
-            for (int k = 1; k < NC_THUMB_SLOTS; ++k) {
-                if (s->slots[k].stamp < slot->stamp) {
-                    slot = &s->slots[k];
-                }
-            }
-            slot->index = -1;
-            if (s->hooks.photo_thumb(s->hooks.ctx, s->photo_count - 1, slot->px)) {
-                slot->index = (int32_t)s->photo_count - 1;
-            }
+        /* The newest thumbnail: from the gallery cache when it holds it,
+         * otherwise decoded into the tile's own scratch (the cache may be freed). */
+        const thumb_slot_t *slot = s->gallery_ready ? slot_find(s, (int32_t)s->photo_count - 1) : NULL;
+        const uint16_t *px = slot ? slot->px : NULL;
+        if (!px && s->hooks.photo_thumb(s->hooks.ctx, s->photo_count - 1, s->tile_thumb)) {
+            px = s->tile_thumb;
         }
-        if (slot->index >= 0) {
+        if (px) {
             for (int y = 0; y < NC_TILE; ++y) {
                 const int sy = y * APP_NC_THUMB / NC_TILE;
                 for (int x = 0; x < NC_TILE; ++x) {
-                    s->tile[y * NC_TILE + x] = slot->px[sy * APP_NC_THUMB + x * APP_NC_THUMB / NC_TILE];
+                    tile[y * NC_TILE + x] = px[sy * APP_NC_THUMB + x * APP_NC_THUMB / NC_TILE];
                 }
             }
             have = true;
         }
     }
     if (!have) {
-        fill16(s->tile, NC_TILE * NC_TILE, 0x10A2u);
+        fill16(tile, NC_TILE * NC_TILE, 0x10A2u);
     }
-    atomic_store(&s->tile_busy, true);
-    const esp_gsp_err_t err = esp_gsp_canvas_push(s->ui, GSP_CAMERA_BIND_TILE, s->tile, NC_TILE * sizeof(uint16_t),
-                                                  tile_release, s);
+    atomic_store(&s->tile_busy[k], true);
+    const esp_gsp_err_t err = esp_gsp_canvas_push(s->ui, GSP_CAMERA_BIND_TILE, tile, NC_TILE * sizeof(uint16_t),
+                                                  tile_release, &s->tile_busy[k]);
     if (err != ESP_GSP_OK) {
-        atomic_store(&s->tile_busy, false);
+        atomic_store(&s->tile_busy[k], false);
         nc_remember(s, err);
         return;
     }

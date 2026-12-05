@@ -182,6 +182,22 @@ static void draw_scene(float t)
     }
 }
 
+/* The look's mirror flag, as the device camera applies it before filtering. */
+static void mirror_source(const nc_look_t *look)
+{
+    if (!look->mirror) {
+        return;
+    }
+    for (int y = 0; y < NC_FRAME; ++y) {
+        uint16_t *row = backend.source + y * NC_FRAME;
+        for (int x = 0; x < NC_FRAME / 2; ++x) {
+            const uint16_t t = row[x];
+            row[x] = row[NC_FRAME - 1 - x];
+            row[NC_FRAME - 1 - x] = t;
+        }
+    }
+}
+
 static void frame_release(void *ctx)
 {
     backend.frame_busy[(intptr_t)ctx] = false;
@@ -195,6 +211,7 @@ static void do_capture(void)
         app_nature_cam_capture_done(backend.controller, APP_NC_CAPTURE_STORAGE_FULL, backend.photo_count);
         return;
     }
+    mirror_source(&look);
     uint16_t *px = malloc(PIXELS * sizeof(uint16_t));
     if (!px || nc_engine_render(backend.engine, &look, backend.source, px, NC_QUALITY_CAPTURE) != 0) {
         free(px);
@@ -229,6 +246,7 @@ static void frame_tick(esp_gsp_handle_t ui, void *ctx)
     }
     nc_look_t look;
     app_nature_cam_get_look(backend.controller, &look);
+    mirror_source(&look);
     if (nc_engine_render(backend.engine, &look, backend.source, backend.frames[slot], NC_QUALITY_PREVIEW) != 0) {
         return;
     }

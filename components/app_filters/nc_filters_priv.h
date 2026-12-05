@@ -10,8 +10,6 @@
 /* Shared scratch arena, reused by whichever filter is rendering. Sized for the
  * largest single-filter need (CELLS at 480: owner u16 + edge u8 + cell sums). */
 #define NC_SCRATCH_BYTES    (1280u * 1024u)
-/* CORAL (reaction-diffusion) simulation resolution upper bound. */
-#define NC_RD_MAX_N         240
 /* Sine lookup size (power of two); libm sinf/cosf are slow on the target. */
 #define NC_SIN_LUT          1024
 
@@ -26,14 +24,6 @@ typedef struct {
     uint16_t paper565;
 } nc_colors_t;
 
-typedef struct {
-    int n;                  /* 0 = not initialised */
-    int16_t *a, *b, *a2, *b2; /* n*n each, Q15 concentrations (32767 = 1.0) */
-    int32_t kq[256];        /* kill rate (Q15) per source tone, per frame */
-    uint8_t *gray;          /* n*n luminance */
-    uint32_t rng;
-} nc_rd_state_t;
-
 struct nc_engine {
     nc_alloc_fn_t alloc;
     nc_free_fn_t release;
@@ -44,7 +34,6 @@ struct nc_engine {
     uint8_t *gray2;         /* second resampled buffer, up to 480^2 */
     uint16_t *out;          /* filter output, M x M, up to 480^2 */
     uint8_t *scratch;       /* NC_SCRATCH_BYTES */
-    nc_rd_state_t rd;
     uint32_t frame;         /* render counter (shimmer seeds) */
     nc_clock_fn_t clock_us;
     nc_render_timing_t timing;
@@ -62,7 +51,6 @@ int nc_run_halftone(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int 
 int nc_run_stipple(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
 int nc_run_cells(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
 int nc_run_grain(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
-int nc_run_coral(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
 int nc_run_topo(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
 int nc_run_sunflower(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);
 int nc_run_ascii(nc_engine_t *e, const int32_t *v, const nc_colors_t *c, int n, bool live);

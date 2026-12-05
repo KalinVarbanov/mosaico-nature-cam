@@ -100,6 +100,10 @@ void nc_share_open(struct app_nature_cam *s)
     if (s->mode == MODE_SHARE) {
         return;
     }
+    if (!nc_gallery_acquire(s)) {
+        nc_toast(s, "Not enough memory");
+        return;
+    }
     s->share_return = s->mode == MODE_VIEWER ? MODE_VIEWER : MODE_GRID;
     memset(s->share, 0, sizeof(*s->share));
     s->share->state = APP_NC_SHARE_CONNECTING;

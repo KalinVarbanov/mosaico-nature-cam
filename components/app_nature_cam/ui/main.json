@@ -5,7 +5,7 @@
   "screen_bg": "#000000",
   "font": "fonts/DejaVuSans.ttf",
   "default_font_size": 14,
-  "font_charset": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°‹›≡✕✎·…⇧⌫●абвгдежзийклмнопрстуфхцчшщъьюяАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЬЮЯѝЁё",
+  "font_charset": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°‹›≡✕✎·…⇧⌫●⇄абвгдежзийклмнопрстуфхцчшщъьюяАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЬЮЯѝЁё",
   "swipe": false,
   "objects": [
     {
@@ -217,6 +217,45 @@
       "bind": "dot_4",
       "bind_target": "visible",
       "hidden": true
+    },
+    {
+      "type": "button",
+      "name": "btn_mirror",
+      "callback": "btn_mirror",
+      "x": 414,
+      "y": 22,
+      "w": 44,
+      "h": 44,
+      "parent_name": "cam_ui",
+      "radius": 22,
+      "bg_color": "#0A0A0CA6"
+    },
+    {
+      "type": "container",
+      "name": "mirror_on",
+      "parent_name": "btn_mirror",
+      "x": 0,
+      "y": 0,
+      "w": 44,
+      "h": 44,
+      "radius": 22,
+      "bg_color": "#FFFFFF59",
+      "bind": "mirror_on",
+      "bind_target": "visible",
+      "hidden": true
+    },
+    {
+      "type": "label",
+      "x": 0,
+      "y": 0,
+      "w": 44,
+      "h": 44,
+      "text": "⇄",
+      "font_size": 22,
+      "fg_color": "#FFFFFF",
+      "text_align": "center",
+      "parent_name": "btn_mirror",
+      "font": "fonts/DejaVuSans-Bold.ttf"
     },
     {
       "type": "container",

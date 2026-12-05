@@ -10,8 +10,6 @@ static const char *const OPT_DITHER[] = { "Threshold", "Bayer", "Floyd", "Atkins
 static const char *const OPT_SHAPE[] = { "Dot", "Line", "Square", "Diamond" };
 static const char *const OPT_MOTION[] = { "Still", "Shimmer" };
 static const char *const OPT_FILL[] = { "Tone", "Steps", "Wing" };
-static const char *const OPT_PATTERN[] = { "Coral", "Spots", "Maze", "Worms" };
-static const char *const OPT_SCALE[] = { "Fine", "Medium", "Coarse" };
 static const char *const OPT_TOPO[] = { "Lines", "Bands", "Both" };
 static const char *const OPT_DOT[] = { "Dot", "Ring" };
 static const char *const OPT_CHARSET[] = { "Classic", "Soft", "Binary", "Blocks" };
@@ -51,11 +49,7 @@ static const nc_filter_desc_t FILTERS[NC_FILTER_COUNT] = {
             CONTRAST(15),
         }
     },
-    [NC_FILTER_CORAL] = { "CORAL", "Turing reaction-diffusion", 4, {
-            CHOICE("Pattern", OPT_PATTERN, 0), CHOICE("Scale", OPT_SCALE, 0),
-            RANGE("Growth", 1, 30, 1, 4, 0, ""), RANGE("Tone", 0, 100, 1, 60, 0, "%"),
-        }
-    },
+    [NC_FILTER_RETIRED_5] = { "-", "", 0, { { 0 } } },
     [NC_FILTER_TOPO] = { "TOPO", "Topographic contour lines", 5, {
             CHOICE("Mode", OPT_TOPO, 0), RANGE("Levels", 3, 24, 1, 10, 0, ""),
             RANGE("Smooth", 1, 12, 1, 4, 0, ""), RANGE("Width", 1, 4, 1, 1, 0, "px"), CONTRAST(0),
@@ -74,7 +68,7 @@ static const nc_filter_desc_t FILTERS[NC_FILTER_COUNT] = {
     },
 };
 
-/* The camera carousel. Hidden filters (STIPPLE, GRAIN, CORAL, SUNFLOWER) stay
+/* The camera carousel. Hidden filters (STIPPLE, GRAIN, SUNFLOWER) stay
  * in the engine and the host test; add them here to offer them again. */
 static const nc_filter_t ACTIVE[] = {
     NC_FILTER_DITHER, NC_FILTER_HALFTONE, NC_FILTER_CELLS, NC_FILTER_TOPO, NC_FILTER_ASCII,
@@ -93,7 +87,7 @@ static const nc_palette_t PALETTES[NC_PALETTE_COUNT] = {
 
 static const nc_filter_run_t RUNNERS[NC_FILTER_COUNT] = {
     nc_run_dither, nc_run_halftone, nc_run_stipple, nc_run_cells,
-    nc_run_grain, nc_run_coral, nc_run_topo, nc_run_sunflower, nc_run_ascii,
+    nc_run_grain, NULL, nc_run_topo, nc_run_sunflower, nc_run_ascii,
 };
 
 const nc_filter_desc_t *nc_filter_desc(nc_filter_t filter)
@@ -151,6 +145,12 @@ bool nc_look_sanitize(nc_look_t *look)
     }
     if (look->palette >= NC_PALETTE_COUNT) {
         look->palette = 0;
+        changed = true;
+    }
+    uint8_t mirror;     /* looks saved before 1.0.3 have padding here */
+    memcpy(&mirror, &look->mirror, 1);
+    if (mirror > 1) {
+        look->mirror = false;
         changed = true;
     }
     for (int f = 0; f < NC_FILTER_COUNT; ++f) {
@@ -216,22 +216,15 @@ int nc_engine_create(nc_alloc_fn_t alloc, nc_free_fn_t release, nc_engine_t **ou
     memset(e, 0, sizeof(*e));
     e->alloc = alloc;
     e->release = release;
-    const size_t rd_cells = (size_t)NC_RD_MAX_N * NC_RD_MAX_N;
     e->gray_src = alloc(NC_PIXELS);
     e->gray = alloc(NC_PIXELS);
     e->gray2 = alloc(NC_PIXELS);
     e->out = alloc(NC_PIXELS * sizeof(uint16_t));
     e->scratch = alloc(NC_SCRATCH_BYTES);
-    e->rd.a = alloc(rd_cells * sizeof(int16_t));
-    e->rd.b = alloc(rd_cells * sizeof(int16_t));
-    e->rd.a2 = alloc(rd_cells * sizeof(int16_t));
-    e->rd.b2 = alloc(rd_cells * sizeof(int16_t));
-    e->rd.gray = alloc(rd_cells);
     for (int i = 0; i < NC_SIN_LUT + NC_SIN_LUT / 4; ++i) {
         e->sin_lut[i] = sinf((float)i * (6.28318531f / NC_SIN_LUT));
     }
-    if (!e->gray_src || !e->gray || !e->gray2 || !e->out || !e->scratch || !e->rd.a || !e->rd.b ||
-            !e->rd.a2 || !e->rd.b2 || !e->rd.gray) {
+    if (!e->gray_src || !e->gray || !e->gray2 || !e->out || !e->scratch) {
         nc_engine_destroy(e);
         return -2;
     }
@@ -244,9 +237,7 @@ void nc_engine_destroy(nc_engine_t *e)
     if (!e) {
         return;
     }
-    void *bufs[] = { e->gray_src, e->gray, e->gray2, e->out, e->scratch, e->rd.a, e->rd.b,
-                     e->rd.a2, e->rd.b2, e->rd.gray
-                   };
+    void *bufs[] = { e->gray_src, e->gray, e->gray2, e->out, e->scratch };
     for (size_t i = 0; i < sizeof(bufs) / sizeof(bufs[0]); ++i) {
         if (bufs[i]) {
             e->release(bufs[i]);
@@ -266,13 +257,6 @@ void nc_engine_last_timing(const nc_engine_t *e, nc_render_timing_t *out)
 {
     if (e && out) {
         *out = e->timing;
-    }
-}
-
-void nc_engine_reset_state(nc_engine_t *e)
-{
-    if (e) {
-        e->rd.n = 0;
     }
 }
 
@@ -311,7 +295,7 @@ static void upscale_nearest(const uint16_t *src, int m, uint16_t *dst)
 int nc_engine_render_src(nc_engine_t *e, const nc_look_t *look, const uint16_t *src, int src_n,
                          uint16_t *dst, nc_quality_t quality)
 {
-    if (!e || !look || !src || !dst || (unsigned)look->filter >= NC_FILTER_COUNT || src_n < 16 ||
+    if (!e || !look || !src || !dst || (unsigned)look->filter >= NC_FILTER_COUNT || !RUNNERS[look->filter] || src_n < 16 ||
             src_n > NC_FRAME) {
         return -1;
     }
@@ -336,7 +320,7 @@ int nc_engine_render_src(nc_engine_t *e, const nc_look_t *look, const uint16_t *
     const int n = quality == NC_QUALITY_CAPTURE ? NC_FRAME : NC_PREVIEW_N;
     /* Filters that always render 480x480 write straight into dst (no copy). */
     static const bool FULL_RES[NC_FILTER_COUNT] = {
-        [NC_FILTER_CORAL] = true, [NC_FILTER_ASCII] = true,
+        [NC_FILTER_ASCII] = true,
     };
     uint16_t *const work_out = e->out;
     const bool direct = FULL_RES[look->filter];
